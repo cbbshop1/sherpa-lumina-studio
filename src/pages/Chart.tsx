@@ -1,21 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileMusic, Play, Square, Trash2, Upload } from "lucide-react";
+import { Download, FileMusic, Pencil, Play, RotateCcw, Square, Trash2, Upload } from "lucide-react";
 import AppNavigation from "@/components/AppNavigation";
+import ChartEditor from "@/components/ChartEditor";
 import ChartStaff from "@/components/ChartStaff";
 import { useStopOnNavigation } from "@/components/StudioChrome";
 import { useStudioSession } from "@/context/StudioSession";
+import { chordAt, shiftTop, showGaps, withBars, type Spot } from "@/lib/chartEdit";
+import { fileNameFor, writeChart } from "@/lib/chartExport";
 import { ChartPlayer, chartNotes } from "@/lib/chartPlayer";
 import { readHarmony } from "@/lib/harmony";
-import { readChart, readScoreFile } from "@/lib/musicxml";
+import { readChart, readScoreFile, type ChartBar } from "@/lib/musicxml";
 import { formatNote } from "@/lib/noteSelection";
 
 const STORE = "lumina-chart";
-type Saved = { xml: string; title: string; lowerTop?: boolean };
+type Saved = {
+  xml: string;
+  title: string;
+  lowerTop?: boolean;
+  /** The bars as corrected by hand. The scan itself is always kept beside them. */
+  edited?: ChartBar[];
+};
+/** One step back or forward for undo. */
+type Step = Pick<Saved, "edited" | "lowerTop">;
+
+const LOSE_EDITS =
+  "Your corrections to this chart will be lost. Download it first if you want to keep them. Go on anyway?";
 
 function load(): Saved | null {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) ?? "null");
-    return saved && typeof saved.xml === "string" ? saved : null;
+    if (!saved || typeof saved.xml !== "string") return null;
+    const sound =
+      Array.isArray(saved.edited) &&
+      saved.edited.length > 0 &&
+      saved.edited.every((bar: ChartBar) => Array.isArray(bar?.parts) && bar.parts.length === 4);
+    return sound ? saved : { ...saved, edited: undefined };
   } catch {
     return null;
   }
@@ -37,22 +56,43 @@ export default function ChartRoom() {
   const picker = useRef<HTMLInputElement>(null);
   const player = useRef<ChartPlayer | null>(null);
 
-  const read = useMemo(() => {
-    if (!saved) return null;
+  const [editing, setEditing] = useState(false);
+  const [selected, setSelected] = useState<Spot | null>(null);
+  const [typing, setTyping] = useState<{ row: number; turn: number } | null>(null);
+  const turns = useRef(0);
+  const [past, setPast] = useState<Step[]>([]);
+  const [future, setFuture] = useState<Step[]>([]);
+  const [unkept, setUnkept] = useState(false);
+
+  const xml = saved?.xml,
+    lowerTop = saved?.lowerTop,
+    edited = saved?.edited;
+  const scan = useMemo(() => {
+    if (!xml) return null;
     try {
-      const chart = readChart(saved.xml, saved.lowerTop);
-      return { chart, reading: readHarmony(chart), notes: chartNotes(chart) };
+      return readChart(xml, lowerTop);
     } catch {
       return null;
     }
-  }, [saved]);
+  }, [xml, lowerTop]);
+  const read = useMemo(() => {
+    if (!scan) return null;
+    const chart = edited ? withBars(scan, edited) : scan;
+    return { chart, reading: readHarmony(chart), notes: chartNotes(chart) };
+  }, [scan, edited]);
+  const drawn = useMemo(
+    () => (read && editing ? withBars(read.chart, showGaps(read.chart.bars)) : read?.chart),
+    [read, editing],
+  );
 
   useEffect(() => {
     try {
       if (saved) localStorage.setItem(STORE, JSON.stringify(saved));
       else localStorage.removeItem(STORE);
+      setUnkept(false);
     } catch {
       // Too large to keep, or storage is off: the chart lasts for this visit.
+      setUnkept(true);
     }
   }, [saved]);
 
@@ -83,8 +123,16 @@ export default function ChartRoom() {
     return () => cancelAnimationFrame(frame);
   }, [playing]);
 
-  const open = async (file: File) => {
+  const putAway = () => {
     halt();
+    setEditing(false);
+    setSelected(null);
+    setPast([]);
+    setFuture([]);
+    setTime(null);
+    player.current?.seek(0);
+  };
+  const open = async (file: File) => {
     setError("");
     try {
       const xml = await readScoreFile(await file.arrayBuffer());
@@ -92,7 +140,8 @@ export default function ChartRoom() {
       if (!chart.bars.some((bar) => bar.parts.some((part) => part.length)))
         throw new Error("empty");
       const scanned = chart.title.length > 48 || !chart.title;
-      setTime(null);
+      if (saved?.edited && !window.confirm(LOSE_EDITS)) return;
+      putAway();
       setSaved({
         xml,
         // A scan often mistakes a line of small print for the title.
@@ -143,6 +192,60 @@ export default function ChartRoom() {
       next.forEach((on, index) => player.current?.setLevel(index, on ? 1 : 0));
       return next;
     });
+
+  // ---- Correcting the chart by hand
+  const step = (): Step => ({ edited: saved?.edited, lowerTop: saved?.lowerTop });
+  const record = (next: Step) => {
+    halt();
+    setPast((steps) => [...steps.slice(-199), step()]);
+    setFuture([]);
+    setSaved({ ...saved!, ...next });
+  };
+  const hear = (bars: ChartBar[], spot: Spot) => {
+    halt();
+    stopPreview();
+    player.current ??= new ChartPlayer();
+    heard.forEach((on, part) => player.current!.setLevel(part, on ? 1 : 0));
+    void player.current.sound(chordAt(bars, spot));
+  };
+  const change = (bars: ChartBar[], spot?: Spot) => {
+    if (!read || bars === read.chart.bars) return;
+    record({ edited: bars, lowerTop: saved?.lowerTop });
+    if (spot) hear(bars, spot);
+  };
+  const travel = (from: Step[], setFrom: typeof setPast, setTo: typeof setPast) => () => {
+    const target = from[from.length - 1];
+    halt();
+    setFrom(from.slice(0, -1));
+    setTo((steps) => [...steps, step()]);
+    setSaved({ ...saved!, ...target });
+  };
+  const select = (spot: Spot, wordRow?: number) => {
+    setSelected(spot);
+    setTyping(wordRow === undefined ? null : { row: wordRow, turn: ++turns.current });
+  };
+  // Keep the whole line being edited clear of the tools at the bottom of the window.
+  useEffect(() => {
+    if (!editing || !selected) return;
+    const line = document.querySelector(".chart-picked")?.closest("svg")?.getBoundingClientRect();
+    const tools = document.querySelector<HTMLElement>(".chart-editor");
+    if (!line) return;
+    const floor = window.innerHeight - (tools?.offsetHeight ?? 0);
+    if (line.top < 0) window.scrollBy({ top: line.top - 8 });
+    else if (line.bottom > floor) window.scrollBy({ top: Math.min(line.bottom - floor, line.top - 8) });
+  }, [editing, selected]);
+  const download = () => {
+    if (!read || !saved) return;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(
+      new Blob([writeChart(read.chart, saved.title)], { type: "application/vnd.recordare.musicxml+xml" }),
+    );
+    link.download = fileNameFor(saved.title);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  };
 
   const chart = read?.chart,
     reading = read?.reading;
@@ -243,14 +346,38 @@ export default function ChartRoom() {
                 </p>
               </div>
               <div className="chart-file">
+                <button
+                  aria-pressed={editing}
+                  onClick={() => {
+                    halt();
+                    setSelected(null);
+                    setEditing(!editing);
+                  }}
+                >
+                  <Pencil size={13} /> {editing ? "Done editing" : "Edit"}
+                </button>
+                <button onClick={download} title="Save as MusicXML, to keep, share, or open in a notation program">
+                  <Download size={13} /> Download
+                </button>
+                {edited && (
+                  <button
+                    onClick={() => {
+                      if (!window.confirm("Throw away every correction and go back to the scan?")) return;
+                      setSelected(null);
+                      record({ edited: undefined, lowerTop: saved?.lowerTop });
+                    }}
+                  >
+                    <RotateCcw size={13} /> Back to the scan
+                  </button>
+                )}
                 <button onClick={() => picker.current?.click()}>
                   <Upload size={13} /> Open another
                 </button>
                 <button
                   onClick={() => {
-                    halt();
+                    if (edited && !window.confirm(LOSE_EDITS)) return;
+                    putAway();
                     setSaved(null);
-                    setTime(null);
                   }}
                 >
                   <Trash2 size={13} /> Remove
@@ -258,9 +385,15 @@ export default function ChartRoom() {
               </div>
             </section>
 
+            {unkept && (
+              <p className="chart-warning" role="alert">
+                This browser couldn't save the chart, so it lasts only until you leave the page.
+                {edited ? " Download it to keep your corrections." : ""}
+              </p>
+            )}
             {chart.repairs.unevenBars > 0 && (
               <p className="chart-warning" role="status">
-                {chart.repairs.unevenBars} {chart.repairs.unevenBars === 1 ? "bar needs" : "bars need"} review. Look for the underlined measure numbers marked with a ?.
+                {chart.repairs.unevenBars} {chart.repairs.unevenBars === 1 ? "bar needs" : "bars need"} review. Look for the underlined measure numbers marked with a ?, and press Edit to fix them.
               </p>
             )}
             {fixes.length > 0 && <details className="chart-repairs">
@@ -269,7 +402,15 @@ export default function ChartRoom() {
             </details>}
             <label className="chart-octave">
               <input type="checkbox" checked={chart.octaveTreble} onChange={(event) => {
-                halt(); setSaved({ ...saved!, lowerTop: event.target.checked });
+                const lower = event.target.checked;
+                halt();
+                if (!edited) return setSaved({ ...saved!, lowerTop: lower });
+                // Corrected bars hold sounding notes, so the top two parts move with the box.
+                const after = readChart(saved!.xml, lower).octaveTreble;
+                record({
+                  lowerTop: lower,
+                  edited: after === chart.octaveTreble ? edited : shiftTop(edited, after ? -1 : 1),
+                });
               }} />
               Top staff sounds an octave lower
             </label>
@@ -344,12 +485,39 @@ export default function ChartRoom() {
               </div>
             </section>
             <p className="chart-hint">
-              {naming === "clock"
+              {editing
+                ? "Click a note, a rest or a word. Arrow keys move and change pitch, letters A to G name a note, and Delete makes a rest. Your corrections are saved in this browser."
+                : naming === "clock"
                 ? `The barbershop clock: ${formatNote(reading.tonic)} is home at 12. Each hour is one more step around the circle of fifths, and the music walks back toward 12.`
                 : "Choose a measure or click the score to set your starting point, then press Play. Under each chord is its place in the key."}
             </p>
 
-            <ChartStaff chart={chart} reading={reading} naming={naming} time={time} onSeek={seek} />
+            <ChartStaff
+              chart={drawn ?? chart}
+              reading={reading}
+              naming={naming}
+              time={time}
+              onSeek={seek}
+              editing={editing}
+              selected={selected}
+              onSelect={select}
+            />
+            {editing && (
+              <ChartEditor
+                chart={chart}
+                selected={selected}
+                typing={typing}
+                onSelect={select}
+                onChange={change}
+                onHear={(spot) => hear(chart.bars, spot)}
+                onUndo={past.length ? travel(past, setPast, setFuture) : undefined}
+                onRedo={future.length ? travel(future, setFuture, setPast) : undefined}
+                onDone={() => {
+                  setSelected(null);
+                  setEditing(false);
+                }}
+              />
+            )}
 
             <section className="chart-story" aria-label="What the chords are doing">
               <span className="studio-eyebrow">WHAT THE CHORDS ARE DOING</span>

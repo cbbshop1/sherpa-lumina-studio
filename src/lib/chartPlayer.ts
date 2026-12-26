@@ -52,8 +52,8 @@ export class ChartPlayer {
     this.gains[part]?.gain.setTargetAtTime(level, this.context!.currentTime, 0.02);
   }
 
-  async play(notes: PlayNote[], bpm: number, from: number, end: number, onEnd: () => void) {
-    this.stop();
+  /** Open the audio, which browsers only allow in answer to a click or key. */
+  private async wake() {
     if (!this.context) {
       this.context = new AudioContext();
       const master = this.context.createGain();
@@ -69,7 +69,50 @@ export class ChartPlayer {
       });
     }
     if (this.context.state === "suspended") await this.context.resume();
-    const context = this.context;
+    return this.context;
+  }
+
+  private ring(context: AudioContext, midi: number, part: number, at: number, length: number) {
+    const voice = context.createGain();
+    voice.connect(this.gains[part]);
+    voice.gain.setValueAtTime(0, at);
+    voice.gain.linearRampToValueAtTime(0.5, at + 0.03);
+    voice.gain.setValueAtTime(0.5, at + length);
+    voice.gain.linearRampToValueAtTime(0, at + length + 0.06);
+    const frequency = 440 * 2 ** ((midi - 69) / 12);
+    for (const [type, multiple, level] of [
+      ["triangle", 1, 1],
+      ["sine", 2, 0.25],
+    ] as const) {
+      const tone = context.createOscillator();
+      const amount = context.createGain();
+      tone.type = type;
+      tone.frequency.value = frequency * multiple;
+      amount.gain.value = level;
+      tone.connect(amount);
+      amount.connect(voice);
+      tone.start(at);
+      tone.stop(at + length + 0.08);
+      this.live.add(tone);
+      tone.onended = () => {
+        this.live.delete(tone);
+        tone.disconnect();
+        amount.disconnect();
+      };
+    }
+  }
+
+  /** Sound a few notes together for a moment, without moving the playback spot. */
+  async sound(notes: { midi: number; part: number }[]) {
+    if (this.playing) return;
+    this.hush();
+    const context = await this.wake();
+    for (const note of notes) this.ring(context, note.midi, note.part, context.currentTime + 0.02, 0.7);
+  }
+
+  async play(notes: PlayNote[], bpm: number, from: number, end: number, onEnd: () => void) {
+    this.stop();
+    const context = await this.wake();
     this.perQuarter = 60 / bpm;
     this.from = from;
     this.startedAt = context.currentTime + 0.08;
@@ -82,33 +125,7 @@ export class ChartPlayer {
         const note = notes[next++];
         const at = this.startedAt + (note.start - from) * this.perQuarter;
         const length = Math.max(0.08, note.length * this.perQuarter - 0.03);
-        const voice = context.createGain();
-        voice.connect(this.gains[note.part]);
-        voice.gain.setValueAtTime(0, at);
-        voice.gain.linearRampToValueAtTime(0.5, at + 0.03);
-        voice.gain.setValueAtTime(0.5, at + length);
-        voice.gain.linearRampToValueAtTime(0, at + length + 0.06);
-        const frequency = 440 * 2 ** ((note.midi - 69) / 12);
-        for (const [type, multiple, level] of [
-          ["triangle", 1, 1],
-          ["sine", 2, 0.25],
-        ] as const) {
-          const tone = context.createOscillator();
-          const amount = context.createGain();
-          tone.type = type;
-          tone.frequency.value = frequency * multiple;
-          amount.gain.value = level;
-          tone.connect(amount);
-          amount.connect(voice);
-          tone.start(at);
-          tone.stop(at + length + 0.08);
-          this.live.add(tone);
-          tone.onended = () => {
-            this.live.delete(tone);
-            tone.disconnect();
-            amount.disconnect();
-          };
-        }
+        this.ring(context, note.midi, note.part, at, length);
       }
       if (this.position() >= end) {
         this.stop();
@@ -124,6 +141,10 @@ export class ChartPlayer {
     this.playing = false;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.hush();
+  }
+
+  private hush() {
     for (const tone of this.live) {
       try {
         tone.stop();
