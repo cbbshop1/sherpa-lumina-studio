@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Chart, ChartNote } from "../lib/musicxml";
 import type { Reading } from "../lib/harmony";
 import { formatNote } from "../lib/noteSelection";
+import { keyAlter as signedBy, type Spot } from "../lib/chartEdit";
 
 const G = 9, // distance between staff lines
   BASE_UNIT = 34, // width of one quarter note before stretching
@@ -11,8 +12,6 @@ const G = 9, // distance between staff lines
   CHORDS = BOTTOM + 4 * G + 36,
   HEIGHT = CHORDS + 96;
 const LETTERS = "CDEFGAB";
-const SHARP_ORDER = "FCGDAEB",
-  FLAT_ORDER = "BEADGCF";
 // Where each key-signature sign sits, counted in steps up from the bottom line of the treble staff.
 const SHARP_SPOTS = [8, 5, 9, 6, 3, 7, 4],
   FLAT_SPOTS = [4, 7, 3, 6, 2, 5, 1];
@@ -26,10 +25,15 @@ type Props = {
   /** Where playback is, in quarter notes from the top, or null when stopped at the start. */
   time: number | null;
   onSeek: (time: number) => void;
+  /** Editing: a click picks the nearest note, rest or word instead of setting the playback spot. */
+  editing?: boolean;
+  selected?: Spot | null;
+  /** `wordRow` says which row of words was clicked, when it was a word. */
+  onSelect?: (spot: Spot, wordRow?: number) => void;
 };
 
 type System = { first: number; last: number; unit: number; lead: number; x: number[] };
-type Words = { at: number; lines: string[] };
+type Words = { at: number; part: number; lines: string[] };
 
 const LYRIC_ROW = 16;
 /** Rough width of a syllable in the lyric font, so neighbours can be kept apart. */
@@ -47,19 +51,23 @@ function gatherWords(chart: Chart): Words[][] {
   );
   const order = [0, 1, 2, 3].sort((a, b) => counts[b] - counts[a]);
   return chart.bars.map((bar) => {
-    const byStart = new Map<number, string[]>();
+    const byStart = new Map<number, { part: number; lines: string[] }>();
     for (const part of order)
       for (const note of bar.parts[part]) {
         const lines = note.verses ?? (note.lyric ? [note.lyric] : []);
         if (!lines.some(Boolean) || byStart.has(note.at)) continue;
-        byStart.set(note.at, lines);
+        byStart.set(note.at, { part, lines });
       }
     const used = new Set<number>();
-    for (const lines of byStart.values()) lines.forEach((line, row) => line && used.add(row));
+    for (const { lines } of byStart.values()) lines.forEach((line, row) => line && used.add(row));
     const single = used.size === 1 ? [...used][0] : -1;
     return [...byStart.entries()]
       .sort((a, b) => a[0] - b[0])
-      .map(([at, lines]) => ({ at, lines: single >= 0 ? [lines[single]] : lines.slice(0, 3) }));
+      .map(([at, { part, lines }]) => ({
+        at,
+        part,
+        lines: single >= 0 ? [lines[single]] : lines.slice(0, 3),
+      }));
   });
 }
 
@@ -82,7 +90,16 @@ function crowding(words: Words[], length: number, unit: number) {
   return Math.min(3, need);
 }
 
-export default function ChartStaff({ chart, reading, naming, time, onSeek }: Props) {
+export default function ChartStaff({
+  chart,
+  reading,
+  naming,
+  time,
+  onSeek,
+  editing = false,
+  selected = null,
+  onSelect,
+}: Props) {
   const holder = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1000);
   useEffect(() => {
@@ -144,18 +161,10 @@ export default function ChartStaff({ chart, reading, naming, time, onSeek }: Pro
     return list;
   }, [chart, width, keyWidth, UNIT, span]);
 
-
-  const keyAlter = (step: string) =>
-    chart.fifths > 0
-      ? SHARP_ORDER.slice(0, chart.fifths).includes(step)
-        ? 1
-        : 0
-      : FLAT_ORDER.slice(0, -chart.fifths).includes(step)
-        ? -1
-        : 0;
+  const keyAlter = (step: string) => signedBy(chart.fifths, step);
 
   return (
-    <div className="chart-staff" ref={holder}>
+    <div className={`chart-staff ${editing ? "editing" : ""}`} ref={holder}>
       {systems.map((system) => {
         const start = reading.barStarts[system.first],
           end = reading.barStarts[system.last + 1];
@@ -178,6 +187,11 @@ export default function ChartStaff({ chart, reading, naming, time, onSeek }: Pro
           staffTop(staff) + 4 * G - (place * G) / 2;
 
         const marks: JSX.Element[] = [];
+        // Everything a click can pick while editing, and where it was drawn.
+        const targets: { spot: Spot; x: number; y: number; word?: number; row?: number }[] = [];
+        const isPicked = (bar: number, part: number, at: number) =>
+          editing && selected?.bar === bar && selected.part === part && selected.at === at;
+        const halo = (x: number, y: number) => <circle cx={x} cy={y} r={12} className="chart-picked" />;
         for (let bar = system.first; bar <= system.last; bar++) {
           const data = chart.bars[bar];
           for (const staff of [0, 1]) {
@@ -206,18 +220,25 @@ export default function ChartStaff({ chart, reading, naming, time, onSeek }: Pro
                   const shared = other.some(
                     (twin) => twin.midi === null && twin.at === note.at && twin.length === note.length,
                   );
-                  if (shared && !up) return;
-                  const y = staffTop(staff) + (shared ? 2 : up ? 1 : 3) * G;
+                  // While editing, each part keeps its own rest so either can be picked.
+                  const merged = shared && !editing;
+                  if (merged && !up) return;
+                  const y = staffTop(staff) + (merged ? 2 : up ? 1 : 3) * G;
                   const whole = note.length >= data.length || note.length >= 4;
                   const x = whole
                     ? (system.x[bar - system.first] + system.x[bar - system.first + 1]) / 2
                     : xOf(bar, note.at);
+                  if (editing) {
+                    targets.push({ spot: { bar, part: staff * 2 + which, at: note.at }, x, y });
+                    if (isPicked(bar, staff * 2 + which, note.at))
+                      marks.push(<g key={`${key}-halo`}>{halo(x, y)}</g>);
+                  }
                   marks.push(
                     whole || note.length >= 2 ? (
                       <rect
                         key={key}
                         x={x - 6}
-                        y={whole ? y - (shared ? G : 0) : y - 4 + (shared ? 0 : 0)}
+                        y={whole ? y - (merged ? G : 0) : y - 4}
                         width={12}
                         height={4}
                         className="chart-ink"
@@ -244,8 +265,10 @@ export default function ChartStaff({ chart, reading, naming, time, onSeek }: Pro
                 const ledgers: number[] = [];
                 for (let line = -2; line >= place; line -= 2) ledgers.push(line);
                 for (let line = 10; line <= place; line += 2) ledgers.push(line);
+                if (editing) targets.push({ spot: { bar, part: staff * 2 + which, at: note.at }, x, y });
                 marks.push(
                   <g key={key}>
+                    {isPicked(bar, staff * 2 + which, note.at) && halo(x, y)}
                     {ledgers.map((line) => (
                       <line
                         key={line}
@@ -285,7 +308,7 @@ export default function ChartStaff({ chart, reading, naming, time, onSeek }: Pro
                     )}
                     {note.tieStart && (
                       <path
-                        d={`M${x + 4} ${y + (up ? 7 : -7)} q ${(note.length * system.unit * scale(bar)) / 2 - 4} ${up ? 8 : -8} ${note.length * system.unit - 8} 0`}
+                        d={`M${x + 4} ${y + (up ? 7 : -7)} q ${(note.length * system.unit * scale(bar)) / 2 - 4} ${up ? 8 : -8} ${note.length * system.unit * scale(bar) - 8} 0`}
                         className="chart-flag"
                       />
                     )}
@@ -299,21 +322,29 @@ export default function ChartStaff({ chart, reading, naming, time, onSeek }: Pro
         // The words, between the staves: one row per verse.
         for (let bar = system.first; bar <= system.last; bar++)
           words[bar].forEach((entry) =>
-            entry.lines.forEach(
-              (line, row) =>
-                line &&
-                marks.push(
+            entry.lines.forEach((line, row) => {
+              if (!line) return;
+              const y = TOP + 4 * G + (verseRows > 1 ? 44 : 52) + row * LYRIC_ROW;
+              if (editing)
+                targets.push({
+                  spot: { bar, part: entry.part, at: entry.at },
+                  x: xOf(bar, entry.at),
+                  y: y - 4,
+                  word: wordWidth(line) / 2 + 3,
+                  row,
+                });
+              marks.push(
                   <text
                     key={`w-${bar}-${entry.at}-${row}`}
                     x={xOf(bar, entry.at)}
-                    y={TOP + 4 * G + (verseRows > 1 ? 44 : 52) + row * LYRIC_ROW}
-                    className="chart-lyric"
+                    y={y}
+                    className={`chart-lyric ${isPicked(bar, entry.part, entry.at) ? "picked" : ""}`}
                     textAnchor="middle"
                   >
                     {line}
                   </text>,
-                ),
-            ),
+              );
+            }),
           );
 
         // Chord names, on two rows so close neighbours don't sit on each other.
@@ -363,6 +394,21 @@ export default function ChartStaff({ chart, reading, naming, time, onSeek }: Pro
               </g>
             );
           });
+
+        const pick = (event: React.MouseEvent<SVGRectElement>) => {
+          const box = event.currentTarget.ownerSVGElement!.getBoundingClientRect();
+          const x = event.clientX - box.left,
+            y = event.clientY - box.top;
+          const word = targets.find(
+            (target) => target.word && Math.abs(target.x - x) <= target.word && Math.abs(target.y - y) <= 9,
+          );
+          if (word) return onSelect?.(word.spot, word.row);
+          const notes = targets.filter((target) => !target.word);
+          // Sideways counts double: people aim for a beat first, then a height.
+          const far = (target: (typeof notes)[number]) => Math.hypot((target.x - x) * 2, target.y - y);
+          const nearest = notes.sort((a, b) => far(a) - far(b))[0];
+          if (nearest) onSelect?.(nearest.spot);
+        };
 
         const cursor = time !== null && time >= start && time < end ? xAt(time) : null;
         return (
@@ -440,16 +486,16 @@ export default function ChartStaff({ chart, reading, naming, time, onSeek }: Pro
                 <g key={bar}>
                   <rect
                     x={left}
-                    y={TOP - 14}
+                    y={TOP - (editing ? 34 : 14)}
                     width={wide}
-                    height={BOTTOM + 4 * G + 14 - TOP + 14}
-                    className="chart-bar"
-                    onClick={() => onSeek(reading.barStarts[bar])}
+                    height={BOTTOM + 4 * G - TOP + (editing ? 68 : 28)}
+                    className={`chart-bar ${editing && selected?.bar === bar ? "picked" : ""}`}
+                    onClick={editing ? pick : () => onSeek(reading.barStarts[bar])}
                   >
-                    <title>{`Play from bar ${chart.bars[bar].number}`}</title>
+                    {!editing && <title>{`Play from bar ${chart.bars[bar].number}`}</title>}
                   </rect>
-                  {(index === 0 || chart.bars[bar].uneven) && (
-                    <text x={left + 4} y={TOP - 18} className={`chart-number ${chart.bars[bar].uneven ? "uneven" : ""}`}>
+                  {(index === 0 || editing || chart.bars[bar].uneven) && (
+                    <text x={left + 4} y={TOP - 32} className={`chart-number ${chart.bars[bar].uneven ? "uneven" : ""}`}>
                       {chart.bars[bar].number}
                       {chart.bars[bar].uneven ? " ?" : ""}
                       {chart.bars[bar].uneven && (
@@ -465,7 +511,7 @@ export default function ChartStaff({ chart, reading, naming, time, onSeek }: Pro
               {labels}
               {spans}
             </g>
-            {cursor !== null && (
+            {cursor !== null && !editing && (
               <line x1={cursor} x2={cursor} y1={TOP - 10} y2={BOTTOM + 4 * G + 10} className="chart-cursor" />
             )}
           </svg>

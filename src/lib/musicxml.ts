@@ -35,6 +35,8 @@ export type ChartBar = {
   pickup: boolean;
   /** A short bar that is short on purpose: it closes or opens a section at a double bar. */
   partial?: boolean;
+  /** A double bar, final bar or repeat closes this bar: a section ends here. */
+  edge?: boolean;
 };
 
 export type Chart = {
@@ -249,7 +251,10 @@ function readStaves(part: XmlNode) {
         children(entry, "lyric").forEach((line, order) => {
           const verse = Math.max(1, Number(line.attrs.number) || order + 1);
           const words = children(line, "text").map((piece) => piece.text.trim()).filter(Boolean).join("‿");
-          if (words) verses[verse - 1] = words;
+          // A syllable whose word carries on keeps its hyphen, as on paper: "won-" "der".
+          const goesOn =
+            ["begin", "middle"].includes(textOf(line, "syllabic")) && /[\p{L}’']$/u.test(words);
+          if (words) verses[verse - 1] = goesOn ? `${words}-` : words;
         });
         for (let i = 0; i < verses.length; i++) verses[i] ??= "";
         const lyric = verses.find(Boolean) ?? "";
@@ -517,6 +522,7 @@ export function readChart(source: string, lowerTop?: boolean): Chart {
       length,
       pickup,
       partial: partial || undefined,
+      edge: bar.edge || undefined,
       uneven: lengths.length < 4 || lengths.some((each) => each !== length),
     };
   });
