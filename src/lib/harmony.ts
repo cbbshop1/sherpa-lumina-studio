@@ -21,6 +21,8 @@ export type Harmony = {
   clock: number;
   /** For a chord that points at another: the id of its target in the key. */
   target?: string;
+  /** Set when somebody typed this name: what Lumina hears in the notes ("" when it can't tell). */
+  heard?: string;
 };
 
 export type Bracket = {
@@ -39,7 +41,7 @@ export type Reading = {
   barStarts: number[];
 };
 
-type Kind = "" | "m" | "dim" | "aug" | "7" | "maj7" | "m7" | "m7b5" | "dim7" | "6" | "m6" | "9";
+export type Kind = "" | "m" | "dim" | "aug" | "7" | "maj7" | "m7" | "m7b5" | "dim7" | "6" | "m6" | "9";
 
 // Each shape is the set of half steps above the root. Order matters: when a
 // handful of notes fits two names, the earlier shape wins.
@@ -103,6 +105,64 @@ export function nameNotes(sounding: number[]): { root: number; kind: Kind } | nu
 }
 
 const DOMINANT: Kind[] = ["7", "9"];
+
+const SAME: Record<string, Kind> = {
+  M: "",
+  maj: "",
+  min: "m",
+  "-": "m",
+  o: "dim",
+  "°": "dim",
+  o7: "dim7",
+  "°7": "dim7",
+  "+": "aug",
+  M7: "maj7",
+  "Δ": "maj7",
+  "Δ7": "maj7",
+  min7: "m7",
+  "-7": "m7",
+  "ø": "m7b5",
+  "ø7": "m7b5",
+  "m7-5": "m7b5",
+  min6: "m6",
+};
+const KINDS = Object.keys(QUALITY) as Kind[];
+
+/** A chord name as typed, tidied: "bb7" is Bb7, "e♭m7♭5" is Ebm7b5. Free text is left alone. */
+export function tidyChord(text: string): string {
+  const plain = text.replace(/♭/g, "b").replace(/♯/g, "#").replace(/\s+/g, " ").trim().slice(0, 16);
+  return /^[a-g](?![a-z]{2})/.test(plain) || /^[a-g](b|#)?(m|maj|min|dim|aug|add|sus)/.test(plain)
+    ? (plain[0].toUpperCase() + plain.slice(1)).replace(/\/([a-g])/, (_, bass) => `/${bass.toUpperCase()}`)
+    : plain;
+}
+
+/** What a typed name means: its root, the nearest kind of chord Lumina knows, and the bass after a slash. */
+export function parseChord(name: string): { root: string; kind: Kind; suffix: string; bass?: string } | null {
+  const found = /^([A-G](?:bb?|##?)?)([^/]*)(?:\/([A-G](?:b|#)?))?(.*)$/.exec(name);
+  // "Bridge" starts like a B chord, but a suffix never runs on in plain letters.
+  if (!found || found[4] || /^(?!maj|min|dim|aug|add|sus|dom|m)[a-z]{2}/.test(found[2])) return null;
+  const suffix = found[2].trim();
+  const kind =
+    SAME[suffix] ??
+    (KINDS.includes(suffix as Kind)
+      ? (suffix as Kind)
+      : // 7b9, 13, 7sus4 still pull like a seventh; m9 still sounds minor.
+        /^(7|9|11|13)/.test(suffix)
+        ? "7"
+        : /^m(?!aj)/.test(suffix)
+          ? "m"
+          : /^maj/.test(suffix)
+            ? "maj7"
+            : "");
+  return { root: found[1], kind, suffix, bass: found[3] };
+}
+
+/** A chord name for the page, with real flats and sharps. */
+export function showChord(name: string): string {
+  const [chord, bass] = name.split("/");
+  const signed = formatNote(chord).replace(/b(?=\d)/g, "♭").replace(/#(?=\d)/g, "♯");
+  return parseChord(name) ? signed + (bass ? `/${formatNote(bass)}` : "") : name;
+}
 
 export function readHarmony(chart: Chart): Reading {
   // ---- One reading per beat.
@@ -235,6 +295,38 @@ export function readHarmony(chart: Chart): Reading {
       ...(chord ? place(chord.root, chord.kind) : { name: "", numeral: "" }),
     });
   });
+
+  // ---- Names typed by hand replace Lumina's own, from their moment to the next change.
+  chart.bars.forEach((bar, index) =>
+    [...(bar.chords ?? [])]
+      .sort((a, b) => a.at - b.at)
+      .forEach(({ at, name }) => {
+        const start = barStarts[index] + at;
+        const which = harmonies.findIndex(
+          (harmony) => harmony.start <= start + 1e-6 && start < harmony.start + harmony.length - 1e-6,
+        );
+        if (which < 0 || at >= bar.length - 1e-6) return;
+        const over = harmonies[which];
+        const parsed = parseChord(name);
+        const root = parsed ? pitchClass(parsed.root) : -1;
+        const placed = parsed ? place(root, parsed.kind) : { numeral: "", target: undefined };
+        const typed: Harmony = {
+          start,
+          length: over.start + over.length - start,
+          bar: index,
+          at,
+          root,
+          kind: parsed?.kind ?? "",
+          clock: parsed ? mod((root - home) * 7) || 12 : 0,
+          numeral: placed.numeral,
+          target: placed.target,
+          name,
+          heard: over.heard ?? over.name,
+        };
+        const before = start - over.start;
+        harmonies.splice(which, 1, ...(before > 1e-6 ? [{ ...over, length: before }] : []), typed);
+      }),
+  );
 
   // ---- Brackets: circles of sevenths first, then longer leans on one chord.
   const real = harmonies.filter((harmony) => harmony.name && harmony.length >= beat);

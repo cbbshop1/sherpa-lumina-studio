@@ -1,6 +1,7 @@
 // Write a chart back out as MusicXML, so a corrected chart can be kept, shared,
 // and opened in a notation program for printing.
-import type { Chart, ChartNote } from "./musicxml.ts";
+import { parseChord, type Harmony, type Kind } from "./harmony.ts";
+import { TYPED_CHORD, type Chart, type ChartNote } from "./musicxml.ts";
 
 const DIVISIONS = 96; // Fine enough for triplets and thirty-seconds alike.
 const TYPES: [number, string][] = [
@@ -109,8 +110,40 @@ function writeNote(
     .join("");
 }
 
+const KIND_NAMES: Record<Kind, string> = {
+  "": "major",
+  m: "minor",
+  dim: "diminished",
+  aug: "augmented",
+  "7": "dominant",
+  maj7: "major-seventh",
+  m7: "minor-seventh",
+  m7b5: "half-diminished",
+  dim7: "diminished-seventh",
+  "6": "major-sixth",
+  m6: "minor-sixth",
+  "9": "dominant-ninth",
+};
+
+function writeHarmony(harmony: Harmony): string {
+  const chord = parseChord(harmony.name);
+  const typed = harmony.heard !== undefined;
+  const note = (tag: string, name: string) => {
+    const alter = (name.match(/#/g)?.length ?? 0) - (name.slice(1).match(/b/g)?.length ?? 0);
+    return `<${tag}><${tag}-step>${name[0]}</${tag}-step>${alter ? `<${tag}-alter>${alter}</${tag}-alter>` : ""}</${tag}>`;
+  };
+  // The ending goes out exactly as typed, so "7b9" comes back as "7b9".
+  const text = typed ? ` text="${escape(chord ? chord.suffix : harmony.name)}"` : "";
+  return `<harmony${typed ? ` id="${TYPED_CHORD}${harmony.bar}-${Math.round(harmony.at * DIVISIONS)}"` : ""}>${note(
+    "root",
+    chord?.root ?? "C",
+  )}<kind${text}>${chord ? KIND_NAMES[chord.kind] : "none"}</kind>${chord?.bass ? note("bass", chord.bass) : ""}${
+    harmony.at ? `<offset>${Math.round(harmony.at * DIVISIONS)}</offset>` : ""
+  }</harmony>`;
+}
+
 /** The chart as a two-staff MusicXML score, two voices to a staff, the barbershop way. */
-export function writeChart(chart: Chart, title: string): string {
+export function writeChart(chart: Chart, title: string, harmonies: Harmony[] = [], credit = chart.composer): string {
   const staff = (which: 0 | 1) => {
     const open: boolean[][] = [[], []];
     return chart.bars
@@ -122,6 +155,13 @@ export function writeChart(chart: Chart, title: string): string {
                   ? `<clef><sign>G</sign><line>2</line>${chart.octaveTreble ? "<clef-octave-change>-1</clef-octave-change>" : ""}</clef>`
                   : "<clef><sign>F</sign><line>4</line></clef>"
               }</attributes>`
+            : "";
+        const names =
+          which === 0
+            ? harmonies
+                .filter((harmony) => harmony.bar === index && harmony.name)
+                .map(writeHarmony)
+                .join("")
             : "";
         const voices = [0, 1]
           .map((voice) => {
@@ -144,7 +184,7 @@ export function writeChart(chart: Chart, title: string): string {
             : bar.edge
               ? '<barline location="right"><bar-style>light-light</bar-style></barline>'
               : "";
-        return `<measure number="${escape(bar.number)}"${bar.pickup ? ' implicit="yes"' : ""}>${head}${voices}${end}</measure>`;
+        return `<measure number="${escape(bar.number)}"${bar.pickup ? ' implicit="yes"' : ""}>${head}${names}${voices}${end}</measure>`;
       })
       .join("\n");
   };
@@ -153,7 +193,7 @@ export function writeChart(chart: Chart, title: string): string {
 <!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
 <score-partwise version="4.0">
 <work><work-title>${escape(title)}</work-title></work>
-<identification>${chart.composer ? `<creator type="composer">${escape(chart.composer)}</creator>` : ""}<encoding><software>Lumina</software></encoding></identification>
+<identification>${credit ? `<creator type="composer">${escape(credit)}</creator>` : ""}<encoding><software>Lumina</software></encoding></identification>
 <part-list>${names.map((name, index) => `<score-part id="P${index + 1}"><part-name>${escape(name)}</part-name></score-part>`).join("")}</part-list>
 <part id="P1">
 ${staff(0)}

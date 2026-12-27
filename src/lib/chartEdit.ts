@@ -313,6 +313,64 @@ export function acceptBar(bars: ChartBar[], bar: number): ChartBar[] {
   return next;
 }
 
+// ---- Between the parts
+
+/**
+ * Trade what two parts are doing at a spot. When their rhythms don't line up,
+ * the trade widens until both parts can change over cleanly, so no note is ever
+ * cut in half. Trading with a rest simply hands the note across. Words stay
+ * with the part that sings them wherever both parts have a note at that moment.
+ */
+export function swapParts(bars: ChartBar[], spot: Spot, other: number): ChartBar[] {
+  const bar = bars[spot.bar];
+  if (!bar || other === spot.part) return bars;
+  const mine = withRests(bar.parts[spot.part], bar.length),
+    theirs = withRests(bar.parts[other], bar.length);
+  const picked = mine.find((note) => note.at === spot.at);
+  if (!picked) return bars;
+  let from = picked.at,
+    to = endOf(picked);
+  for (let steady = false; !steady; ) {
+    steady = true;
+    for (const note of [...mine, ...theirs])
+      if (note.at < to && endOf(note) > from && (note.at < from || endOf(note) > to)) {
+        from = Math.min(from, note.at);
+        to = Math.max(to, endOf(note));
+        steady = false;
+      }
+  }
+  const inside = (note: ChartNote) => note.at >= from && note.at < to;
+  // One part's old notes, wearing the words the other part was singing at the same moments.
+  const handed = (coming: ChartNote[], leaving: ChartNote[]) =>
+    coming.filter(inside).map((note) => {
+      const before = leaving.find((each) => each.at === note.at);
+      return note.midi !== null && before && before.midi !== null
+        ? { ...note, lyric: before.lyric, verses: before.verses }
+        : note;
+    });
+  const next = replacePart(bars, spot.bar, spot.part, [
+    ...mine.filter((note) => !inside(note)),
+    ...handed(theirs, mine),
+  ]);
+  return replacePart(next, spot.bar, other, [
+    ...theirs.filter((note) => !inside(note)),
+    ...handed(mine, theirs),
+  ]);
+}
+
+// ---- Chord names
+
+/** Type a chord name over Lumina's, or pass "" to let Lumina name it again. */
+export function setChord(bars: ChartBar[], bar: number, at: number, name: string): ChartBar[] {
+  const chords = bars[bar]?.chords ?? [];
+  if ((chords.find((chord) => chord.at === at)?.name ?? "") === name) return bars;
+  const rest = chords.filter((chord) => chord.at !== at);
+  const list = name ? [...rest, { at, name }].sort((a, b) => a.at - b.at) : rest;
+  return bars.map((each, index) =>
+    index === bar ? { ...each, chords: list.length ? list : undefined } : each,
+  );
+}
+
 // ---- Ties
 
 /** The next note in the same part, across the barline if need be. */

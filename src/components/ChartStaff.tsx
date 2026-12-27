@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Chart, ChartNote } from "../lib/musicxml";
-import type { Reading } from "../lib/harmony";
-import { formatNote } from "../lib/noteSelection";
+import { showChord, type Reading } from "../lib/harmony";
 import { keyAlter as signedBy, type Spot } from "../lib/chartEdit";
 
 const G = 9, // distance between staff lines
   BASE_UNIT = 34, // width of one quarter note before stretching
-  PAD = 16,
+  PAD = 24, // room after a barline for a sharp or flat
   TOP = 44,
   BOTTOM = TOP + 4 * G + 90,
   CHORDS = BOTTOM + 4 * G + 36,
@@ -30,6 +29,11 @@ type Props = {
   selected?: Spot | null;
   /** `wordRow` says which row of words was clicked, when it was a word. */
   onSelect?: (spot: Spot, wordRow?: number) => void;
+  /** Editing: the moment whose chord name is being worked on, and a click on a name. */
+  chordSpot?: { bar: number; at: number } | null;
+  onChord?: (bar: number, at: number) => void;
+  /** For paper: a fixed width and only what belongs on a page. */
+  paper?: { width: number; chords: boolean; under: boolean };
 };
 
 type System = { first: number; last: number; unit: number; lead: number; x: number[] };
@@ -99,9 +103,20 @@ export default function ChartStaff({
   editing = false,
   selected = null,
   onSelect,
+  chordSpot = null,
+  onChord,
+  paper,
 }: Props) {
   const holder = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(1000);
+  const [measured, setWidth] = useState(1000);
+  const width = paper?.width ?? measured;
+  // Without chord names or brackets underneath, more music fits on a page.
+  const chordRow = paper && !paper.under ? 15 : 32;
+  const height = !paper
+    ? HEIGHT
+    : paper.chords
+      ? CHORDS + chordRow + (paper.under ? 26 : 10)
+      : BOTTOM + 4 * G + 34;
   useEffect(() => {
     const element = holder.current;
     if (!element) return;
@@ -164,7 +179,7 @@ export default function ChartStaff({
   const keyAlter = (step: string) => signedBy(chart.fifths, step);
 
   return (
-    <div className={`chart-staff ${editing ? "editing" : ""}`} ref={holder}>
+    <div className={`chart-staff ${editing ? "editing" : ""} ${paper ? "paper" : ""}`} ref={holder}>
       {systems.map((system) => {
         const start = reading.barStarts[system.first],
           end = reading.barStarts[system.last + 1];
@@ -349,26 +364,46 @@ export default function ChartStaff({
 
         // Chord names, on two rows so close neighbours don't sit on each other.
         const edge = [0, 0];
-        const labels = reading.harmonies
+        const labels = (paper && !paper.chords ? [] : reading.harmonies)
           .filter((harmony) => harmony.name && harmony.bar >= system.first && harmony.bar <= system.last)
           .map((harmony) => {
             const x = xOf(harmony.bar, harmony.at);
-            const name = formatNote(harmony.name);
-            const under = naming === "clock" ? `${harmony.clock} o'clock` : harmony.numeral;
+            const name = showChord(harmony.name);
+            const under =
+              naming === "clock" ? (harmony.root < 0 ? "" : `${harmony.clock} o'clock`) : harmony.numeral;
             const wide = Math.max(name.length * 8.5, under.length * 6.6) + 10;
             const row = x >= edge[0] ? 0 : 1;
             edge[row] = x + wide;
+            const start = reading.barStarts[harmony.bar] + harmony.at;
+            const wanted = chordSpot ? reading.barStarts[chordSpot.bar] + chordSpot.at : -1;
+            const picked = editing && wanted >= start - 1e-6 && wanted < start + harmony.length - 1e-6;
             return (
-              <g key={harmony.start} transform={`translate(${x - 5} ${CHORDS + row * 32})`}>
-                <text className="chart-chord">{name}</text>
-                <text className="chart-numeral" y={14}>
-                  {under}
+              <g key={harmony.start} transform={`translate(${x - 5} ${CHORDS + row * chordRow})`}>
+                <text className={`chart-chord ${picked ? "picked" : ""} ${harmony.heard !== undefined ? "typed" : ""}`}>
+                  {name}
                 </text>
+                {(!paper || paper.under) && (
+                  <text className="chart-numeral" y={14}>
+                    {under}
+                  </text>
+                )}
+                {editing && (
+                  <rect
+                    x={-4}
+                    y={-14}
+                    width={wide - 4}
+                    height={32}
+                    className="chart-chord-hit"
+                    onClick={() => onChord?.(harmony.bar, harmony.at)}
+                  >
+                    <title>Change this chord name</title>
+                  </rect>
+                )}
               </g>
             );
           });
 
-        const spans = reading.brackets
+        const spans = (paper ? [] : reading.brackets)
           .filter((bracket) => bracket.start < end && bracket.end > start)
           .map((bracket) => {
             const from = xAt(Math.max(bracket.start, start)) - 6,
@@ -415,8 +450,8 @@ export default function ChartStaff({
           <svg
             key={system.first}
             width={width}
-            height={HEIGHT}
-            viewBox={`0 0 ${width} ${HEIGHT}`}
+            height={height}
+            viewBox={`0 0 ${width} ${height}`}
             role="img"
             aria-label={`Bars ${chart.bars[system.first].number} to ${chart.bars[system.last].number}`}
           >
@@ -478,13 +513,26 @@ export default function ChartStaff({
                 <title>{index}</title>
               </line>
             ))}
+            {/* A double bar closes a section, and a heavy one closes the song. */}
+            {system.x.slice(1).map((x, index) => {
+              const bar = system.first + index;
+              const last = bar === chart.bars.length - 1;
+              if (!last && !chart.bars[bar].edge) return null;
+              return (
+                <g key={`edge${x}`} className="chart-edge">
+                  <line x1={x - 4.5} x2={x - 4.5} y1={TOP} y2={BOTTOM + 4 * G} className="chart-line" />
+                  {last && <rect x={x - 1.5} y={TOP} width={3.5} height={BOTTOM + 4 * G - TOP} className="chart-ink" />}
+                </g>
+              );
+            })}
             {Array.from({ length: system.last - system.first + 1 }, (_, index) => {
               const bar = system.first + index;
               const left = system.x[index],
                 wide = system.x[index + 1] - left;
+              const flagged = chart.bars[bar].uneven && !paper;
               return (
                 <g key={bar}>
-                  <rect
+                  {!paper && <rect
                     x={left}
                     y={TOP - (editing ? 34 : 14)}
                     width={wide}
@@ -493,12 +541,12 @@ export default function ChartStaff({
                     onClick={editing ? pick : () => onSeek(reading.barStarts[bar])}
                   >
                     {!editing && <title>{`Play from bar ${chart.bars[bar].number}`}</title>}
-                  </rect>
-                  {(index === 0 || editing || chart.bars[bar].uneven) && (
-                    <text x={left + 4} y={TOP - 32} className={`chart-number ${chart.bars[bar].uneven ? "uneven" : ""}`}>
+                  </rect>}
+                  {(index === 0 || editing || flagged) && (
+                    <text x={left + 4} y={TOP - 32} className={`chart-number ${flagged ? "uneven" : ""}`}>
                       {chart.bars[bar].number}
-                      {chart.bars[bar].uneven ? " ?" : ""}
-                      {chart.bars[bar].uneven && (
+                      {flagged ? " ?" : ""}
+                      {flagged && (
                         <title>The notes in this bar don't add up in the scan, so it may play unevenly.</title>
                       )}
                     </text>
