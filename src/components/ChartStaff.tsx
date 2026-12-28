@@ -112,8 +112,10 @@ export default function ChartStaff({
   const width = paper?.width ?? measured;
   // Without chord names or brackets underneath, more music fits on a page.
   const chordRow = paper && !paper.under ? 15 : 32;
+  // Moves across the clock get a line of their own, when there are any.
+  const lanes = reading.brackets.some((bracket) => bracket.kind === "across") ? 17 : 0;
   const height = !paper
-    ? HEIGHT
+    ? HEIGHT + lanes
     : paper.chords
       ? CHORDS + chordRow + (paper.under ? 26 : 10)
       : BOTTOM + 4 * G + 34;
@@ -408,7 +410,7 @@ export default function ChartStaff({
           .map((bracket) => {
             const from = xAt(Math.max(bracket.start, start)) - 6,
               to = xAt(Math.min(bracket.end, end)) - 10;
-            const y = CHORDS + 66 + (bracket.kind === "circle" ? 16 : 0);
+            const y = CHORDS + 66 + { lean: 0, circle: 16, across: 33 }[bracket.kind];
             const opens = bracket.start >= start,
               closes = bracket.end <= end;
             return (

@@ -305,3 +305,21 @@ button, input, select, textarea { font-family: inherit; }
 .chart-print .chart-staff :is(.chart-line,.chart-stem,.chart-flag) { stroke:#000; }
 .chart-print .chart-staff .chart-hollow { fill:#fff; stroke:#000; }
 .chart-print .chart-staff .chart-chord.typed { font-style:normal; }
+
+/* ── The barbershop view ─────────────────────────────────────────────── */
+.chart-bracket.across path { stroke-dasharray:1.5 3.5; stroke-linecap:round; }
+.chart-staff .chart-bracket.across text { fill:#071426; }
+.barbershop-view h2 { margin:20px 0 8px; font-size:16px; font-weight:600; color:#ccb282; }
+.barbershop-view > span + h2 { margin-top:12px; }
+.barbershop-view table { width:100%; max-width:760px; margin:0 0 10px; border-collapse:collapse; font-size:14px; color:#ccb282; }
+.barbershop-view :is(th,td) { padding:7px 14px 7px 0; text-align:left; vertical-align:middle; font-weight:400; }
+.barbershop-view th { width:46%; }
+.barbershop-view th small { display:block; margin-top:2px; font-size:12px; color:#bba47c; }
+.barbershop-view td:last-child { width:74px; padding-right:0; text-align:right; font-variant-numeric:tabular-nums; }
+.barbershop-bar i { display:block; height:10px; min-width:2px; background:#ccb282; }
+.barbershop-view p strong { color:#ccb282; font-size:15px; }
+.barbershop-doubt { margin-top:10px !important; padding:10px 12px; border-left:3px solid #ccb282; background:#192e49; }
+.barbershop-colors { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:13px; color:#ccb282; }
+.barbershop-colors button { display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:5px 10px; border:1px solid #88764e80; color:#ccb282; }
+.barbershop-colors small { color:#bba47c; font-size:12px; }
+@media(max-width:560px) { .barbershop-bar { display:none; } .barbershop-view th { width:auto; } }

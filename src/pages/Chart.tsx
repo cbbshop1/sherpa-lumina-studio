@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Download, FileMusic, Pencil, Play, Printer, RotateCcw, Square, Trash2, Upload } from "lucide-react";
 import AppNavigation from "@/components/AppNavigation";
+import BarbershopView from "@/components/BarbershopView";
 import ChartEditor from "@/components/ChartEditor";
 import ChartPrint, { type PrintChoices } from "@/components/ChartPrint";
 import ChartStaff from "@/components/ChartStaff";
@@ -615,18 +616,19 @@ export default function ChartRoom() {
                         <Play size={11} fill="currentColor" /> Bars {barOf(bracket.start)} to{" "}
                         {barOf(bracket.end - 0.01)}
                       </button>
-                      <span>{bracket.label}</span>
+                      <span>{bracket.story ?? bracket.label}</span>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p>This chart stays close to home. Lumina found no long leans on another chord.</p>
+                <p>This chart stays close to home. Lumina found no long leans, circles or jumps across the clock.</p>
               )}
               <p>
                 This is Lumina's reading, made beat by beat from the four parts. Passing notes and
                 scanning mistakes can fool it, so trust your ear where the two disagree.
               </p>
             </section>
+            <BarbershopView reading={reading} barOf={barOf} onPlay={start} />
           </>
         )}
       </main>

@@ -123,6 +123,9 @@ const KIND_NAMES: Record<Kind, string> = {
   "6": "major-sixth",
   m6: "minor-sixth",
   "9": "dominant-ninth",
+  add9: "major",
+  "7b5": "dominant",
+  aug7: "augmented-seventh",
 };
 
 function writeHarmony(harmony: Harmony): string {
@@ -133,7 +136,7 @@ function writeHarmony(harmony: Harmony): string {
     return `<${tag}><${tag}-step>${name[0]}</${tag}-step>${alter ? `<${tag}-alter>${alter}</${tag}-alter>` : ""}</${tag}>`;
   };
   // The ending goes out exactly as typed, so "7b9" comes back as "7b9".
-  const text = typed ? ` text="${escape(chord ? chord.suffix : harmony.name)}"` : "";
+  const text = !typed && ["add9", "7b5"].includes(harmony.kind) ? ` text="${harmony.kind}"` : typed ? ` text="${escape(chord ? chord.suffix : harmony.name)}"` : "";
   return `<harmony${typed ? ` id="${TYPED_CHORD}${harmony.bar}-${Math.round(harmony.at * DIVISIONS)}"` : ""}>${note(
     "root",
     chord?.root ?? "C",

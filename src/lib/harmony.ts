@@ -28,8 +28,10 @@ export type Harmony = {
 export type Bracket = {
   start: number;
   end: number;
-  kind: "lean" | "circle";
+  kind: "lean" | "circle" | "across";
   label: string;
+  /** A fuller sentence for the list under the chart, when the label alone is too short. */
+  story?: string;
 };
 
 export type Reading = {
@@ -41,7 +43,7 @@ export type Reading = {
   barStarts: number[];
 };
 
-export type Kind = "" | "m" | "dim" | "aug" | "7" | "maj7" | "m7" | "m7b5" | "dim7" | "6" | "m6" | "9";
+export type Kind = "" | "m" | "dim" | "aug" | "7" | "maj7" | "m7" | "m7b5" | "dim7" | "6" | "m6" | "9" | "add9" | "7b5" | "aug7";
 
 // Each shape is the set of half steps above the root. Order matters: when a
 // handful of notes fits two names, the earlier shape wins.
@@ -57,6 +59,9 @@ const SHAPES: [number[], Kind][] = [
   [[0, 3, 6, 10], "m7b5"],
   [[0, 4, 7, 9], "6"],
   [[0, 3, 7, 9], "m6"],
+  [[0, 2, 4, 7], "add9"],
+  [[0, 4, 8, 10], "aug7"],
+  [[0, 4, 6, 10], "7b5"],
   [[0, 3, 6], "dim"],
   [[0, 4, 8], "aug"],
   [[0, 4, 10], "7"],
@@ -77,6 +82,9 @@ const QUALITY: Record<Kind, Quality | null> = {
   "6": "Major",
   m6: "Minor",
   "9": "Dominant 7",
+  add9: "Major",
+  "7b5": "Dominant 7",
+  aug7: "Dominant 7",
 };
 const MAJOR_TONICS = ["Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"];
 const MINOR_TONICS = ["Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#"];
@@ -104,7 +112,7 @@ export function nameNotes(sounding: number[]): { root: number; kind: Kind } | nu
   return null;
 }
 
-const DOMINANT: Kind[] = ["7", "9"];
+const DOMINANT: Kind[] = ["7", "9", "7b5", "aug7"];
 
 const SAME: Record<string, Kind> = {
   M: "",
@@ -116,6 +124,10 @@ const SAME: Record<string, Kind> = {
   o7: "dim7",
   "°7": "dim7",
   "+": "aug",
+  "+7": "aug7",
+  "7+": "aug7",
+  "7#5": "aug7",
+  "7-5": "7b5",
   M7: "maj7",
   "Δ": "maj7",
   "Δ7": "maj7",
@@ -136,6 +148,10 @@ export function tidyChord(text: string): string {
     : plain;
 }
 
+/** The exact kind of chord a typed ending names, or null when it's something Lumina doesn't know. */
+export const tidyKind = (suffix: string): Kind | null =>
+  SAME[suffix] ?? (KINDS.includes(suffix as Kind) ? (suffix as Kind) : null);
+
 /** What a typed name means: its root, the nearest kind of chord Lumina knows, and the bass after a slash. */
 export function parseChord(name: string): { root: string; kind: Kind; suffix: string; bass?: string } | null {
   const found = /^([A-G](?:bb?|##?)?)([^/]*)(?:\/([A-G](?:b|#)?))?(.*)$/.exec(name);
@@ -143,17 +159,15 @@ export function parseChord(name: string): { root: string; kind: Kind; suffix: st
   if (!found || found[4] || /^(?!maj|min|dim|aug|add|sus|dom|m)[a-z]{2}/.test(found[2])) return null;
   const suffix = found[2].trim();
   const kind =
-    SAME[suffix] ??
-    (KINDS.includes(suffix as Kind)
-      ? (suffix as Kind)
-      : // 7b9, 13, 7sus4 still pull like a seventh; m9 still sounds minor.
-        /^(7|9|11|13)/.test(suffix)
-        ? "7"
-        : /^m(?!aj)/.test(suffix)
-          ? "m"
-          : /^maj/.test(suffix)
-            ? "maj7"
-            : "");
+    tidyKind(suffix) ??
+    // 7b9, 13, 7sus4 still pull like a seventh; m9 still sounds minor.
+    (/^(7|9|11|13)/.test(suffix)
+      ? "7"
+      : /^m(?!aj)/.test(suffix)
+        ? "m"
+        : /^maj/.test(suffix)
+          ? "maj7"
+          : "");
   return { root: found[1], kind, suffix, bass: found[3] };
 }
 
@@ -251,6 +265,9 @@ export function readHarmony(chart: Chart): Reading {
       numeral = found.numeral;
       if (kind === "9") numeral = numeral.replace("7", "9");
       if (kind === "6" || kind === "m6") numeral += "add6";
+      if (kind === "add9") numeral += "add9";
+      if (kind === "7b5") numeral = numeral.replace("7", "7♭5");
+      if (kind === "aug7") numeral = numeral.replace("7", "+7");
     } else if (pointing) numeral = pointing.numeral.replace("V7/", "V/");
     else {
       const degree = DEGREES[mod(root - home)];
@@ -264,6 +281,9 @@ export function readHarmony(chart: Chart): Reading {
         "9": "9",
         maj7: "maj7",
         m7: "7",
+        add9: "add9",
+        "7b5": "7♭5",
+        aug7: "+7",
       };
       numeral = (small ? degree.toLowerCase() : degree) + (marks[kind] ?? "");
     }
@@ -361,6 +381,62 @@ export function readHarmony(chart: Chart): Reading {
       label: `Circle of sevenths: ${hours.join(", ")} o'clock${lands && landing.root === home ? ", then home" : ""}`,
     });
     i = last;
+  }
+  // ---- Across the clock: a seventh that was heading a fifth down lands a half
+  // step down instead, on the far side of the clock from where it was going. It
+  // is the tritone substitution seen from the other end: the chord that slides
+  // home shares its 3rd and 7th with the one that would have walked there.
+  const follows = (a: Harmony | undefined, b: Harmony | undefined) =>
+    !!a && !!b && b.start - (a.start + a.length) <= beat + 1e-6;
+  const slides = (i: number) => {
+    const from = real[i],
+      to = real[i + 1];
+    if (!isSeventh(from) || !follows(from, to) || mod(from.root - to.root) !== 1) return false;
+    // Dipping to a neighbour and straight back is decoration, not travel.
+    const after = real[i + 2];
+    if (to.length <= beat && follows(to, after) && after.root === from.root) return false;
+    const before = real[i - 1];
+    if (from.length <= beat && follows(before, from) && before.root === to.root && isSeventh(before) && isSeventh(to))
+      return false;
+    return true;
+  };
+  const own = (root: number, kind: Kind) => showChord(place(root, kind).name);
+  // A stop on this key's own circle, as opposed to a chord from its far side.
+  const usual = (chord: Harmony) => !!chord.target || mod(chord.root - home) === 7;
+  for (let i = 0; i + 1 < real.length; i++) {
+    if (!slides(i)) continue;
+    let j = i;
+    while (j + 1 < real.length && slides(j + 1)) j++;
+    const run = real.slice(i, j + 2);
+    const names = run.map((chord) => showChord(chord.name));
+    const to = run[run.length - 1],
+      next = real[j + 2];
+    const onHome = to.root === home ? "home " : "";
+    const standsIn = (chord: Harmony) =>
+      `${showChord(chord.name)} stands in for ${own(mod(chord.root + 6), "7")}, a tritone substitution.`;
+    let start = run[0].start,
+      label: string,
+      story: string;
+    if (run.length === 2) {
+      const [from] = run;
+      // Whichever of the two isn't already on the circle is the stand-in.
+      const stand = !usual(from) ? from : isSeventh(to) ? to : null;
+      label = `Across the clock: ${names.join(" to ")}`;
+      story = `Across the clock: ${names[0]} was headed for ${own(mod(from.root + 5), "")}, and lands ${onHome}on ${names[1]} instead.${stand ? ` ${standsIn(stand)}` : ""}`;
+    } else if (run.length === 3 && usual(run[0])) {
+      // II7, flat II7, I: only the middle chord is the surprise. It then goes
+      // just where the chord it replaced would have gone.
+      start = run[1].start;
+      label = `Across the clock: ${names[1]} to ${names[2]}`;
+      story = `Across the clock: ${names[0]} was headed for ${own(mod(run[0].root + 5), "")}. ${names[1]} comes in from the far side instead, and slides ${onHome}to ${names[2]}. ${standsIn(run[1])}`;
+    } else {
+      label = `Across the clock: ${names.join(", ")}`;
+      story = `Down by half steps: ${names.join(", ")}. Each seventh slips down instead of going around, so every other one comes from across the clock.`;
+    }
+    if (isSeventh(to) && follows(to, next) && mod(next.root - to.root) === 5)
+      story += " From there the circle starts over.";
+    brackets.push({ start, end: to.start + to.length, kind: "across", label, story });
+    i = j;
   }
   const barLength = (chart.beats * 4) / chart.beatUnit;
   for (let i = 0; i < real.length; i++) {
