@@ -1,3 +1,4 @@
+import type { MeasureAction } from "../lib/chartStructure";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Redo2, Undo2, Volume2 } from "lucide-react";
 import type { Chart, ChartBar } from "../lib/musicxml";
@@ -63,6 +64,7 @@ type Props = {
   onSelect: (spot: Spot, wordRow?: number) => void;
   /** Take the new bars, keep the old ones for undo, and sound the chord at `hear`. */
   onChange: (bars: ChartBar[], hear?: Spot) => void;
+  onMeasures: (action: MeasureAction, count: number) => void;
   onHear: (spot: Spot) => void;
   onUndo?: () => void;
   onRedo?: () => void;
@@ -125,11 +127,16 @@ export default function ChartEditor({
   typing,
   onSelect,
   onChange,
+  onMeasures,
   onHear,
   onUndo,
   onRedo,
   onDone,
 }: Props) {
+  const [measures, setMeasures] = useState(false);
+  const [quantity, setQuantity] = useState("1");
+  const count = Number(quantity);
+  const valid = Number.isInteger(count) && count > 0 && count <= 100;
   const bars = chart.bars;
   const note = selected ? noteAt(bars, selected) : undefined;
   const bar = selected ? bars[selected.bar] : undefined;
@@ -180,8 +187,8 @@ export default function ChartEditor({
   };
 
   // The keyboard does the common things, unless something is being typed.
-  const latest = useRef({ act, note, selected, sung, base, dotted, room, onUndo, onRedo });
-  latest.current = { act, note, selected, sung, base, dotted, room, onUndo, onRedo };
+  const latest = useRef({ act, note, selected, sung, base, dotted, room, measures, onUndo, onRedo });
+  latest.current = { act, note, selected, sung, base, dotted, room, measures, onUndo, onRedo };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -195,7 +202,7 @@ export default function ChartEditor({
         (redo ? now.onRedo : now.onUndo)?.();
         return;
       }
-      if (event.altKey || event.ctrlKey || event.metaKey || !now.selected || !now.note) return;
+      if (now.measures || event.altKey || event.ctrlKey || event.metaKey || !now.selected || !now.note) return;
       const { act: run } = now;
       if (key === "arrowleft") run.move(-1);
       else if (key === "arrowright") run.move(1);
@@ -253,6 +260,10 @@ export default function ChartEditor({
             : "Click a note, a rest or a word to change it."}
         </strong>
         <span className="chart-editor-end">
+          <button disabled={!bar} aria-pressed={measures} onClick={() => {
+            setMeasures(!measures);
+            setQuantity("1");
+          }}>{measures ? "Edit notes" : "Measures"}</button>
           {chart.repairs.unevenBars > 0 && (
             <button onClick={act.review}>Next bar with a ?</button>
           )}
@@ -267,7 +278,25 @@ export default function ChartEditor({
           </button>
         </span>
       </div>
-      {selected && note && bar && (
+      {selected && bar && measures && (
+        <div>
+          <div role="group" className="chart-measure-tools" aria-label="Edit measures">
+            <label className="chart-editor-label">
+              Count <input aria-label="Number of measures" type="number" min={1} max={100} step={1}
+                value={quantity} onChange={(event) => setQuantity(event.target.value)} />
+            </label>
+            <button disabled={!valid || bar.pickup} onClick={() => onMeasures("before", count)}>Insert before</button>
+            <button disabled={!valid} onClick={() => onMeasures("after", count)}>Insert after</button>
+            <button disabled={!valid || count >= bars.length || selected.bar + count > bars.length}
+              onClick={() => onMeasures("delete", count)}>Delete from here</button>
+          </div>
+        </div>
+      )}
+      {selected && bar && measures && (
+        <small>{!valid ? "Enter a whole number from 1 to 100." :
+          `Measure ${bar.number} · All four parts. Inserts add rests. Measures are renumbered and ties across the edit are cut.`}</small>
+      )}
+      {selected && note && bar && !measures && (
         <>
           <div className="chart-editor-row">
             <div role="group" aria-label="Move around">

@@ -17,7 +17,8 @@ export function chartNotes(chart: Chart): PlayNote[] {
           held = null;
           continue;
         }
-        if (held && note.tieStop && held.midi === note.midi) held.length = time + note.at + note.length - held.start;
+        if (held && note.tieStop && held.midi === note.midi &&
+            Math.abs(held.start + held.length - time - note.at) < 1e-6) held.length = time + note.at + note.length - held.start;
         else {
           held = { midi: note.midi, start: time + note.at, length: note.length, part };
           notes.push(held);

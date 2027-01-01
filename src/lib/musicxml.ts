@@ -24,6 +24,9 @@ export type ChartNote = {
 };
 
 export type ChartBar = {
+  /** Stable within this saved chart, independent of position and printed numbering. */
+  id?: string;
+  sourceNumber?: string;
   number: string;
   /** Four parts, top to bottom. */
   parts: [ChartNote[], ChartNote[], ChartNote[], ChartNote[]];
@@ -555,6 +558,8 @@ export function readChart(source: string, lowerTop?: boolean): Chart {
     const four = even.parts as ChartBar["parts"];
     const lengths = four.filter((part) => part.length).map(filled);
     return {
+      id: `scan-${index}`,
+      sourceNumber: bar.number,
       number: bar.number,
       parts: four,
       length,

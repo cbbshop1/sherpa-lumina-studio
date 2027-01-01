@@ -282,6 +282,10 @@ button, input, select, textarea { font-family: inherit; }
   .chart-editor-row:not(:first-child) { flex-wrap:nowrap; overflow-x:auto; }
   .chart-editor-row:not(:first-child) > * { flex:0 0 auto; flex-wrap:nowrap; }
 }
+.chart-measure-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.chart-measure-tools input { width:4.5em; padding:6px; border:1px solid #88764e; background:#101f36; color:inherit; }
+.chart-measure-tools button { min-height:38px; }
+.chart-measure-tools button:disabled { opacity:.55; }
 .chart-editor-label { align-self:center; padding:0 4px; color:#bba47c; }
 .chart-chord-hit { fill:transparent; pointer-events:auto; cursor:pointer; }
 .chart-chord-hit:hover { fill:#07142614; }

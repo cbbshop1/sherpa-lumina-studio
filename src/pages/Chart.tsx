@@ -9,6 +9,7 @@ import ChartStaff from "@/components/ChartStaff";
 import { useStopOnNavigation } from "@/components/StudioChrome";
 import { useStudioSession } from "@/context/StudioSession";
 import { acrossTo, chordAt, shiftTop, showGaps, withBars, type Spot } from "@/lib/chartEdit";
+import { editMeasures, identifyBars, type MeasureAction } from "@/lib/chartStructure";
 import { fileNameFor, writeChart } from "@/lib/chartExport";
 import { ChartPlayer, chartNotes } from "@/lib/chartPlayer";
 import { readHarmony } from "@/lib/harmony";
@@ -27,6 +28,7 @@ type Saved = {
 };
 /** One step back or forward for undo. */
 type Step = Pick<Saved, "edited" | "lowerTop">;
+type Snapshot = Step & { selected: Spot | null; time: number | null };
 
 const LOSE_EDITS =
   "Your corrections to this chart will be lost. Download it first if you want to keep them. Go on anyway?";
@@ -39,7 +41,7 @@ function load(): Saved | null {
       Array.isArray(saved.edited) &&
       saved.edited.length > 0 &&
       saved.edited.every((bar: ChartBar) => Array.isArray(bar?.parts) && bar.parts.length === 4);
-    return sound ? saved : { ...saved, edited: undefined };
+    return sound ? { ...saved, edited: identifyBars(saved.edited) } : { ...saved, edited: undefined };
   } catch {
     return null;
   }
@@ -65,8 +67,8 @@ export default function ChartRoom() {
   const [selected, setSelected] = useState<Spot | null>(null);
   const [typing, setTyping] = useState<{ row: number; turn: number } | null>(null);
   const turns = useRef(0);
-  const [past, setPast] = useState<Step[]>([]);
-  const [future, setFuture] = useState<Step[]>([]);
+  const [past, setPast] = useState<Snapshot[]>([]);
+  const [future, setFuture] = useState<Snapshot[]>([]);
   const [unkept, setUnkept] = useState(false);
   /** A chord name that was clicked. Without one, the chord box follows the selected note. */
   const [chordPick, setChordPick] = useState<{ bar: number; at: number; turn: number } | null>(null);
@@ -146,6 +148,8 @@ export default function ChartRoom() {
     setEditing(false);
     setSelected(null);
     setPrinting(false);
+    setTyping(null);
+    setChordPick(null);
     setPast([]);
     setFuture([]);
     setTime(null);
@@ -161,6 +165,7 @@ export default function ChartRoom() {
       const scanned = chart.title.length > 48 || !chart.title;
       if (saved?.edited && !window.confirm(LOSE_EDITS)) return;
       putAway();
+      setMeasureNumber(chart.bars[0].number);
       setSaved({
         xml,
         // A scan often mistakes a line of small print for the title.
@@ -213,7 +218,7 @@ export default function ChartRoom() {
     });
 
   // ---- Correcting the chart by hand
-  const step = (): Step => ({ edited: saved?.edited, lowerTop: saved?.lowerTop });
+  const step = (): Snapshot => ({ edited, lowerTop, selected, time });
   const record = (next: Step) => {
     halt();
     setPast((steps) => [...steps.slice(-199), step()]);
@@ -232,12 +237,40 @@ export default function ChartRoom() {
     record({ edited: bars, lowerTop: saved?.lowerTop });
     if (spot) hear(bars, spot);
   };
-  const travel = (from: Step[], setFrom: typeof setPast, setTo: typeof setPast) => () => {
+  const locate = (spot: Spot | null, when: number | null, label: string) => {
+    setSelected(spot);
+    setTyping(null);
+    setChordPick(null);
+    setMeasureNumber(label);
+    player.current ??= new ChartPlayer();
+    player.current.seek(when ?? 0);
+    setTime(when);
+  };
+  const restructure = (action: MeasureAction, count: number) => {
+    if (!read || !selected) return;
+    try {
+      const { bars, focus } = editMeasures(read.chart, selected.bar, action, count);
+      if (action === "delete") {
+        const first = read.chart.bars[selected.bar].number;
+        const last = read.chart.bars[selected.bar + count - 1].number;
+        const range = count === 1 ? `measure ${first}` : `measures ${first}–${last}`;
+        if (!window.confirm(`Delete ${range} from all four parts? You can undo this.`)) return;
+      }
+      record({ edited: bars, lowerTop });
+      const start = bars.slice(0, focus).reduce((sum, bar) => sum + bar.length, 0);
+      locate({ bar: focus, part: selected.part, at: 0 }, start, bars[focus].number);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Could not change the measures.");
+    }
+  };
+  const travel = (from: Snapshot[], setFrom: typeof setPast, setTo: typeof setPast) => () => {
     const target = from[from.length - 1];
     halt();
     setFrom(from.slice(0, -1));
     setTo((steps) => [...steps, step()]);
-    setSaved({ ...saved!, ...target });
+    setSaved({ ...saved!, edited: target.edited, lowerTop: target.lowerTop });
+    const bars = target.edited ?? scan!.bars;
+    locate(target.selected, target.time, bars[target.selected?.bar ?? 0].number);
   };
   const select = (spot: Spot, wordRow?: number) => {
     setSelected(spot);
@@ -396,8 +429,8 @@ export default function ChartRoom() {
                   <button
                     onClick={() => {
                       if (!window.confirm("Throw away every correction and go back to the scan?")) return;
-                      setSelected(null);
                       record({ edited: undefined, lowerTop: saved?.lowerTop });
+                      locate(null, null, scan!.bars[0].number);
                     }}
                   >
                     <RotateCcw size={13} /> Back to the scan
@@ -523,11 +556,13 @@ export default function ChartRoom() {
               </button>
               <form className="chart-measure" onSubmit={(event) => {
                 event.preventDefault();
-                const index = Math.max(0, Math.min(chart.bars.length - 1, Number(measureNumber) - 1));
-                if (Number.isInteger(index)) seek(reading.barStarts[index]);
+                const index = chart.bars.findIndex((bar) => bar.number === measureNumber.trim());
+                if (index < 0) return window.alert("That measure number isn't in this chart.");
+                seek(reading.barStarts[index]);
+                if (editing) select({ bar: index, part: selected?.part ?? 1, at: 0 });
               }}>
                 <label htmlFor="chart-measure">Measure</label>
-                <input id="chart-measure" type="number" min={1} max={chart.bars.length} step={1} required value={measureNumber} onChange={(event) => setMeasureNumber(event.target.value)} />
+                <input id="chart-measure" type="text" size={5} required value={measureNumber} onChange={(event) => setMeasureNumber(event.target.value)} />
                 <button type="submit">Go to measure</button>
               </form>
               <label className="chart-tempo">
@@ -568,7 +603,7 @@ export default function ChartRoom() {
             </section>
             <p className="chart-hint">
               {editing
-                ? "Click a note, a rest, a word or a chord name. Arrow keys move and change pitch, letters A to G name a note, and Delete makes a rest. Your corrections are saved in this browser."
+                ? "Choose a note or rest, then Measures to insert or delete bars. Click a word or chord name to edit it. Arrow keys move and change pitch, letters A to G name a note, and Delete makes a rest. Your corrections are saved in this browser."
                 : naming === "clock"
                 ? `The barbershop clock: ${formatNote(reading.tonic)} is home at 12. Each hour is one more step around the circle of fifths, and the music walks back toward 12.`
                 : "Choose a measure or click the score to set your starting point, then press Play. Under each chord is its place in the key."}
@@ -596,6 +631,7 @@ export default function ChartRoom() {
                 typing={typing}
                 onSelect={select}
                 onChange={change}
+                onMeasures={restructure}
                 onHear={(spot) => hear(chart.bars, spot)}
                 onUndo={past.length ? travel(past, setPast, setFuture) : undefined}
                 onRedo={future.length ? travel(future, setFuture, setPast) : undefined}
