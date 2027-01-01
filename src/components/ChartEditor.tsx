@@ -1,3 +1,4 @@
+import NoteEntry from "./NoteEntry";
 import type { MeasureAction } from "../lib/chartStructure";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Redo2, Undo2, Volume2 } from "lucide-react";
@@ -133,6 +134,7 @@ export default function ChartEditor({
   onRedo,
   onDone,
 }: Props) {
+  const [entry, setEntry] = useState(false);
   const [measures, setMeasures] = useState(false);
   const [quantity, setQuantity] = useState("1");
   const [confirming, setConfirming] = useState(false);
@@ -212,8 +214,8 @@ export default function ChartEditor({
   };
 
   // The keyboard does the common things, unless something is being typed.
-  const latest = useRef({ act, note, selected, sung, base, dotted, room, measures, onUndo, onRedo });
-  latest.current = { act, note, selected, sung, base, dotted, room, measures, onUndo, onRedo };
+  const latest = useRef({ act, note, selected, sung, base, dotted, room, entry, measures, onUndo, onRedo });
+  latest.current = { act, note, selected, sung, base, dotted, room, entry, measures, onUndo, onRedo };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -227,7 +229,7 @@ export default function ChartEditor({
         (redo ? now.onRedo : now.onUndo)?.();
         return;
       }
-      if (now.measures || event.altKey || event.ctrlKey || event.metaKey || !now.selected || !now.note) return;
+      if (now.entry || now.measures || event.altKey || event.ctrlKey || event.metaKey || !now.selected || !now.note) return;
       const { act: run } = now;
       if (key === "arrowleft") run.move(-1);
       else if (key === "arrowright") run.move(1);
@@ -285,8 +287,13 @@ export default function ChartEditor({
             : "Click a note, a rest or a word to change it."}
         </strong>
         <span className="chart-editor-end">
+          <button disabled={!bar} aria-pressed={entry} onClick={() => {
+            setMeasures(false);
+            setEntry(!entry);
+          }}>{entry ? "Edit notes" : "Place notes"}</button>
           <button disabled={!bar} aria-pressed={measures} onClick={() => {
             setFeedback("");
+            setEntry(false);
             setMeasures(!measures);
             setQuantity("1");
           }}>{measures ? "Edit notes" : "Measures"}</button>
@@ -333,7 +340,11 @@ export default function ChartEditor({
           </>
         )
       )}
-      {selected && note && bar && !measures && (
+      {selected && bar && entry && (
+        <NoteEntry key={bar.id ?? selected.bar} chart={chart} selected={selected}
+          onSelect={onSelect} onChange={onChange} />
+      )}
+      {selected && note && bar && !measures && !entry && (
         <>
           <div className="chart-editor-row">
             <div role="group" aria-label="Move around">

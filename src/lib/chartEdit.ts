@@ -489,3 +489,38 @@ export const shiftTop = (bars: ChartBar[], octaves: number): ChartBar[] =>
           ),
     ) as ChartBar["parts"],
   }));
+
+/** Mirror ChartStaff's written line positions, including the octave treble clef. */
+export function staffPitch(place: number, part: number, chart: Chart): Pitch {
+  const bottom = part < 2 ? 30 - (chart.octaveTreble ? 7 : 0) : 18;
+  const index = bottom + place;
+  const step = LETTERS[((index % 7) + 7) % 7];
+  return { step, octave: Math.floor(index / 7), alter: keyAlter(chart.fifths, step) };
+}
+
+/** Only fill silence. Keep existing syllables and sounding notes in their original places. */
+export function placeNote(bars: ChartBar[], spot: Spot, pitch: Pitch, length: number): ChartBar[] {
+  const bar = bars[spot.bar];
+  const part = bar?.parts[spot.part];
+  const start = snap(spot.at);
+  const end = snap(start + length);
+  if (!part || !Number.isFinite(start + end) || start < 0 || end <= start || end > bar.length)
+    throw new RangeError("That note crosses the barline. Try a shorter note or an earlier beat.");
+  const midi = midiOf(pitch.step, pitch.alter, pitch.octave);
+  if (!Number.isInteger(midi) || midi < LOWEST || midi > HIGHEST)
+    throw new RangeError("Choose a pitch within the singing range.");
+  const notes = withRests(part, bar.length);
+  const kept: ChartNote[] = [];
+  for (const note of notes) {
+    const finish = endOf(note);
+    if (finish <= start || note.at >= end) kept.push(note);
+    else {
+      if (note.midi !== null || note.lyric || note.verses?.some(Boolean))
+        throw new RangeError("Music is already there. Choose an open beat or edit the existing note.");
+      if (note.at < start) kept.push(...rests(note.at, start, bar.length));
+      if (finish > end) kept.push(...rests(end, finish, bar.length));
+    }
+  }
+  kept.push({ ...rest(start, end - start), ...pitch, midi });
+  return replacePart(bars, spot.bar, spot.part, kept);
+}

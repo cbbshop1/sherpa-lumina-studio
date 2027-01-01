@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { placeNote, staffPitch } from "../src/lib/chartEdit.ts";
 import { readChart, type ChartBar } from "../src/lib/musicxml.ts";
 import { editMeasures, identifyBars, validateStructure } from "../src/lib/chartStructure.ts";
 import { withBars } from "../src/lib/chartEdit.ts";
@@ -77,4 +78,38 @@ test("legacy IDs, pickups, invalid ranges and deleting the last measure", () => 
   for (const count of [0, -1, 1.5, 3, 101]) assert.throws(() => editMeasures(chart, 0, "delete", count));
   assert.throws(() => editMeasures(chart, 2, "delete", 2));
   assert.equal(editMeasures(chart, 2, "delete", 1).focus, 1);
+});
+
+test("staff positions follow the key and sounding octave on each staff", () => {
+  const chart = { ...score(), fifths: -4, octaveTreble: true };
+  assert.deepEqual(staffPitch(0, 1, chart), { step: "E", octave: 3, alter: -1 });
+  assert.deepEqual(staffPitch(-2, 0, chart), { step: "C", octave: 3, alter: 0 });
+  assert.deepEqual(staffPitch(0, 3, chart), { step: "G", octave: 2, alter: 0 });
+  assert.deepEqual(staffPitch(2, 2, chart), { step: "B", octave: 2, alter: -1 });
+  assert.equal(staffPitch(0, 0, { ...chart, octaveTreble: false }).octave, 4);
+});
+
+test("a lead can fill the last beat first without changing other voices or overwriting music", () => {
+  const chart = { ...score(), octaveTreble: true };
+  const original = editMeasures(chart, 0, "after", 1).bars;
+  const pitch = staffPitch(4, 1, chart);
+  const spot = { bar: 1, part: 1, at: 2 };
+  const first = placeNote(original, spot, pitch, 0.5);
+  const second = placeNote(first, { ...spot, at: 2.5 }, pitch, 0.5);
+  const done = placeNote(second, { ...spot, at: 0 }, pitch, 2);
+  assert.deepEqual(done[1].parts[1].map(n => n.length), [2, 0.5, 0.5]);
+  assert.equal(original[1].parts[1][0].midi, null);
+  for (const part of [0, 2, 3]) assert.deepEqual(done[1].parts[part], original[1].parts[part]);
+  assert.throws(() => placeNote(first, { ...spot, at: 1 }, pitch, 2), /already/);
+  assert.throws(() => placeNote(original, spot, pitch, 2), /barline/);
+  const after = withBars(chart, done);
+  assert.deepEqual(chartNotes(readChart(writeChart(after, "Entry"))), chartNotes(after));
+});
+
+test("three taps divide a full rest into three quarters", () => {
+  const chart = score();
+  let { bars } = editMeasures(chart, 0, "after", 1);
+  for (const at of [1, 0, 2])
+    bars = placeNote(bars, { bar: 1, part: 1, at }, staffPitch(at, 1, chart), 1);
+  assert.deepEqual(bars[1].parts[1].map(n => [n.at, n.length, n.step]), [[0,1,"E"],[1,1,"F"],[2,1,"G"]]);
 });

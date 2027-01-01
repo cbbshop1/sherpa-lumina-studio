@@ -311,7 +311,7 @@ function readStaves(part: XmlNode) {
 }
 
 /** Split one staff into an upper and a lower part, sweeping strays back in. */
-function splitStaff(bars: Raw[][]) {
+function splitStaff(bars: Raw[][], fixedVoices = false) {
   const counts = new Map<string, number>();
   for (const bar of bars)
     for (const note of bar)
@@ -321,8 +321,8 @@ function splitStaff(bars: Raw[][]) {
   const pitchOf = (voice: string) =>
     median(bars.flat().filter((n) => n.voice === voice && n.midi !== null).map((n) => n.midi!));
   // Two real voices: the higher one is the upper part.
-  const two = ranked.length >= 2 && ranked[1][1] >= ranked[0][1] * 0.3;
-  const [upperVoice, lowerVoice] = two
+  const two = fixedVoices || (ranked.length >= 2 && ranked[1][1] >= ranked[0][1] * 0.3);
+  const [upperVoice, lowerVoice] = fixedVoices ? ["1", "2"] : two
     ? pitchOf(ranked[0][0]) >= pitchOf(ranked[1][0])
       ? [ranked[0][0], ranked[1][0]]
       : [ranked[1][0], ranked[0][0]]
@@ -479,8 +479,12 @@ export function readChart(source: string, lowerTop?: boolean): Chart {
   if (staves.length >= 4) {
     parts = staves.slice(0, 4).map((staff) => splitStaff(staff).upper);
   } else {
-    const top = splitStaff(staves[0]),
-      bottom = splitStaff(staves[1] ?? staves[0].map(() => []));
+    // Our exporter writes upper=1 and lower=2 even when a singer rests for the whole passage.
+    const software = children(walk(root, "identification", "encoding"), "software");
+    const fixed = staves.length === 2 && software.length === 1 && software[0].text.trim() === "Lumina" &&
+      staves.every(staff => staff.every(bar => bar.every(n => n.voice === "1" || n.voice === "2")));
+    const top = splitStaff(staves[0], fixed),
+      bottom = splitStaff(staves[1] ?? staves[0].map(() => []), fixed);
     moved = top.moved + bottom.moved;
     parts = [top.upper, top.lower, bottom.upper, bottom.lower];
   }

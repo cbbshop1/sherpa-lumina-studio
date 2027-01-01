@@ -327,3 +327,9 @@ button, input, select, textarea { font-family: inherit; }
 .barbershop-colors button { display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:5px 10px; border:1px solid #88764e80; color:#ccb282; }
 .barbershop-colors small { color:#bba47c; font-size:12px; }
 @media(max-width:560px) { .barbershop-bar { display:none; } .barbershop-view th { width:auto; } }
+
+.chart-editor:has(.note-entry) { max-height:85dvh; overflow-y:auto; }
+.note-entry { display:grid; gap:6px; min-width:0; }
+.note-entry select { color:#f9e3bc; background:#101f36; padding:6px; font-size:16px; border:1px solid #88764e; }
+.note-entry svg { width:100%; height:200px; touch-action:none; user-select:none; cursor:crosshair; border-radius:5px; }
+.note-entry small[role="status"] { min-height:3em; }
