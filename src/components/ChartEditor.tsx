@@ -12,11 +12,13 @@ import {
   noteAt,
   pitchFor,
   roomFor,
+  setChord,
   setLength,
   setPitch,
   setTie,
   setWord,
   stepPitch,
+  swapParts,
   takeOut,
   tooLong,
   verseLines,
@@ -24,6 +26,7 @@ import {
   type Spot,
 } from "../lib/chartEdit";
 import { writtenAs } from "../lib/chartExport";
+import { showChord, tidyChord, type Reading } from "../lib/harmony";
 import { formatNote } from "../lib/noteSelection";
 
 const LENGTHS: [number, string][] = [
@@ -49,6 +52,11 @@ const TYPE_NAMES: Record<string, string> = {
 
 type Props = {
   chart: Chart;
+  reading: Reading;
+  /** The moment whose chord name the chord box changes. */
+  chordSpot: { bar: number; at: number } | null;
+  /** Changes each time a chord name is clicked, so its box takes the keyboard. */
+  chordTurn: number;
   selected: Spot | null;
   /** Which word box should take the keyboard. `turn` changes each time it should do so again. */
   typing: { row: number; turn: number } | null;
@@ -61,7 +69,7 @@ type Props = {
   onDone: () => void;
 };
 
-/** One syllable. It is kept when you leave the box, and Enter moves on to the next note. */
+/** A small box for a word or a chord name. It is kept when you leave the box or press Enter. */
 function WordBox({
   label,
   value,
@@ -73,7 +81,7 @@ function WordBox({
   value: string;
   focus: number;
   onKeep: (text: string) => void;
-  onNext: (text: string) => void;
+  onNext?: (text: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
   const box = useRef<HTMLInputElement>(null);
@@ -97,6 +105,7 @@ function WordBox({
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
+            if (!onNext) return box.current?.blur();
             finished.current = true;
             onNext(draft);
           } else if (event.key === "Escape") setDraft(value);
@@ -109,6 +118,9 @@ function WordBox({
 /** The tools for the selected note, rest or word. Stays in view at the bottom while the chart scrolls. */
 export default function ChartEditor({
   chart,
+  reading,
+  chordSpot,
+  chordTurn,
   selected,
   typing,
   onSelect,
@@ -150,6 +162,12 @@ export default function ChartEditor({
       if (next) onSelect(next);
     },
     across: (part: number) => selected && onSelect(acrossTo(bars, selected, part)),
+    swap: (part: number) => {
+      if (!selected) return;
+      const next = swapParts(bars, selected, part);
+      onChange(next, selected);
+      onSelect(acrossTo(next, selected, part));
+    },
     review: () => {
       const waiting = bars.map((each, index) => (each.uneven ? index : -1)).filter((index) => index >= 0);
       const next = waiting.find((index) => index > (selected?.bar ?? -1)) ?? waiting[0];
@@ -212,6 +230,19 @@ export default function ChartEditor({
           : `${note.length}-beat`
       } ${sung ? "note" : "rest"}`;
   const lines = bar ? verseLines(bar) : [];
+  const moment = chordSpot && bars[chordSpot.bar] ? reading.barStarts[chordSpot.bar] + chordSpot.at : -1;
+  const chord = reading.harmonies.find(
+    (harmony) => harmony.start <= moment + 1e-6 && moment < harmony.start + harmony.length - 1e-6,
+  );
+  const typedOver = chord?.heard !== undefined;
+  // A name already typed is changed where it starts; otherwise a new one starts at this moment.
+  const nameChord = (text: string) => {
+    if (!chord || !chordSpot) return;
+    const name = tidyChord(text);
+    const place = typedOver ? { bar: chord.bar, at: chord.at } : chordSpot;
+    const own = typedOver ? chord.heard : chord.name;
+    onChange(setChord(bars, place.bar, place.at, name === own ? "" : name));
+  };
 
   return (
     <section className="chart-editor" aria-label="Edit the chart">
@@ -311,6 +342,21 @@ export default function ChartEditor({
             ) : (
               <button onClick={act.sing}>Turn into a note</button>
             )}
+            <div role="group" aria-label="Swap this note with another part">
+              <span className="chart-editor-label">Swap with</span>
+              {chart.voices.map(
+                (voice, part) =>
+                  part !== selected.part && (
+                    <button
+                      key={voice}
+                      title={`Trade this note with whatever the ${voice.toLowerCase()} has here`}
+                      onClick={() => act.swap(part)}
+                    >
+                      {voice}
+                    </button>
+                  ),
+              )}
+            </div>
             <div role="group" aria-label="Add or take out">
               <button onClick={() => act.add("before")}>Add before</button>
               <button onClick={() => act.add("after")}>Add after</button>
@@ -322,7 +368,6 @@ export default function ChartEditor({
               <Volume2 size={15} />
             </button>
           </div>
-          {(sung || bar.uneven) && (
             <div className="chart-editor-row">
               {sung &&
                 lines.map((line, index) => (
@@ -343,6 +388,22 @@ export default function ChartEditor({
               {sung && (
                 <small>Enter moves to the next note. End with a hyphen if the word carries on.</small>
               )}
+              {chord && chordSpot && (
+                <>
+                  <WordBox
+                    key={`chord-${chordSpot.bar}-${chordSpot.at}`}
+                    label="Chord"
+                    value={showChord(chord.name)}
+                    focus={chordTurn}
+                    onKeep={nameChord}
+                  />
+                  {typedOver && (
+                    <button onClick={() => onChange(setChord(bars, chord.bar, chord.at, ""))}>
+                      {chord.heard ? `Back to ${showChord(chord.heard)}, as Lumina hears it` : "Let Lumina name it"}
+                    </button>
+                  )}
+                </>
+              )}
               {bar.uneven &&
                 (tooLong(bar) ? (
                   <small>This bar runs past the barline. Shorten a note or take one out.</small>
@@ -352,7 +413,6 @@ export default function ChartEditor({
                   </button>
                 ))}
             </div>
-          )}
         </>
       )}
     </section>

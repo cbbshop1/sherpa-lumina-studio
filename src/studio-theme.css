@@ -282,3 +282,44 @@ button, input, select, textarea { font-family: inherit; }
   .chart-editor-row:not(:first-child) { flex-wrap:nowrap; overflow-x:auto; }
   .chart-editor-row:not(:first-child) > * { flex:0 0 auto; flex-wrap:nowrap; }
 }
+.chart-editor-label { align-self:center; padding:0 4px; color:#bba47c; }
+.chart-chord-hit { fill:transparent; pointer-events:auto; cursor:pointer; }
+.chart-chord-hit:hover { fill:#07142614; }
+.chart-staff .chart-chord.typed { font-style:italic; }
+.chart-staff .chart-chord.picked { text-decoration:underline; fill:var(--studio-coral-deep); }
+.chart-print-choices { display:flex; flex-wrap:wrap; align-items:center; gap:10px 20px; margin:0 0 14px; padding:12px 16px; background:#101f36; font-size:13px; color:#ccb282; }
+.chart-print-choices label { display:flex; align-items:center; gap:8px; }
+.chart-credit { flex:1 1 280px; }
+.chart-credit input { flex:1; min-width:0; padding:7px 10px; border:1px solid #88764e; background:#071426; color:#ccb282; }
+.chart-print-choices button { display:inline-flex; align-items:center; gap:8px; padding:9px 14px; background:#ccb282; color:#071426; font-weight:600; }
+
+/* ── A chart on paper ────────────────────────────────────────────────── */
+.chart-print { color:#000; background:#fff; font-family:"DM Sans","Segoe UI",sans-serif; }
+.chart-print h1 { margin:0; font-size:24px; font-weight:600; text-align:center; }
+.chart-print header { margin-bottom:10px; }
+.chart-print header p { display:flex; justify-content:space-between; gap:24px; margin:6px 0 0; font-size:12px; color:#000; }
+.chart-print .chart-print-key { justify-content:center; font-style:italic; }
+.chart-print .chart-staff.paper { padding:0; background:none; box-shadow:none; overflow:visible; }
+.chart-print .chart-staff svg { width:100%; height:auto; break-inside:avoid; }
+.chart-print .chart-staff :is(.chart-glyph,.chart-ink,.chart-eight,.chart-time text,.chart-lyric,.chart-number,.chart-chord,.chart-numeral) { fill:#000; }
+.chart-print .chart-staff :is(.chart-line,.chart-stem,.chart-flag) { stroke:#000; }
+.chart-print .chart-staff .chart-hollow { fill:#fff; stroke:#000; }
+.chart-print .chart-staff .chart-chord.typed { font-style:normal; }
+
+/* ── The barbershop view ─────────────────────────────────────────────── */
+.chart-bracket.across path { stroke-dasharray:1.5 3.5; stroke-linecap:round; }
+.chart-staff .chart-bracket.across text { fill:#071426; }
+.barbershop-view h2 { margin:20px 0 8px; font-size:16px; font-weight:600; color:#ccb282; }
+.barbershop-view > span + h2 { margin-top:12px; }
+.barbershop-view table { width:100%; max-width:760px; margin:0 0 10px; border-collapse:collapse; font-size:14px; color:#ccb282; }
+.barbershop-view :is(th,td) { padding:7px 14px 7px 0; text-align:left; vertical-align:middle; font-weight:400; }
+.barbershop-view th { width:46%; }
+.barbershop-view th small { display:block; margin-top:2px; font-size:12px; color:#bba47c; }
+.barbershop-view td:last-child { width:74px; padding-right:0; text-align:right; font-variant-numeric:tabular-nums; }
+.barbershop-bar i { display:block; height:10px; min-width:2px; background:#ccb282; }
+.barbershop-view p strong { color:#ccb282; font-size:15px; }
+.barbershop-doubt { margin-top:10px !important; padding:10px 12px; border-left:3px solid #ccb282; background:#192e49; }
+.barbershop-colors { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:13px; color:#ccb282; }
+.barbershop-colors button { display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:5px 10px; border:1px solid #88764e80; color:#ccb282; }
+.barbershop-colors small { color:#bba47c; font-size:12px; }
+@media(max-width:560px) { .barbershop-bar { display:none; } .barbershop-view th { width:auto; } }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readChart, type Chart, type ChartBar, type ChartNote } from "../src/lib/musicxml.ts";
 import { fileNameFor, writeChart, writtenAs } from "../src/lib/chartExport.ts";
 import { chartNotes } from "../src/lib/chartPlayer.ts";
+import { parseChord, readHarmony, showChord, tidyChord } from "../src/lib/harmony.ts";
 import {
   acceptBar,
   acrossTo,
@@ -15,6 +16,7 @@ import {
   neighbour,
   noteAt,
   pitchFor,
+  setChord,
   setLength,
   setPitch,
   setTie,
@@ -22,6 +24,7 @@ import {
   shiftTop,
   showGaps,
   stepPitch,
+  swapParts,
   takeOut,
   tooLong,
   verseLines,
@@ -250,4 +253,95 @@ test("the octave box moves corrected notes too, and titles make safe file names"
   assert.equal(withBars(chartOf([]), [{ ...bars[0], uneven: true }]).repairs.unevenBars, 1);
   assert.equal(fileNameFor('Who/What: "Me"?'), "WhoWhat Me.musicxml");
   assert.equal(fileNameFor(" ?? "), "Untitled chart.musicxml");
+});
+
+// ---- Rearranging and chord names
+
+test("two parts trade notes, and the words stay with the singers", () => {
+  const bars = [bar("1", 3, line("E4 1 won-", "F4 1 der", "G4 1"), line("C4 1 won-", "D4 1 der"), line("G3 3"))];
+  bars[0].parts[1].push(...line("- 1").map((note) => ({ ...note, at: 2 })));
+  const one = swapParts(bars, top(1), 1);
+  assert.equal(say(one[0].parts[0]), "E4@0/1 won-, D4@1/1 der, G4@2/1");
+  assert.equal(say(one[0].parts[1]), "C4@0/1 won-, F4@1/1 der, -@2/1");
+  // Trading with a rest hands the note across.
+  const given = swapParts(bars, top(2), 1);
+  assert.equal(say(given[0].parts[0]), "E4@0/1 won-, F4@1/1 der, -@2/1");
+  assert.equal(say(given[0].parts[1]), "C4@0/1 won-, D4@1/1 der, G4@2/1");
+  // Trading back undoes it.
+  assert.deepEqual(swapParts(one, top(1), 1)[0].parts.map(say), bars[0].parts.map(say));
+  assert.equal(swapParts(bars, top(0), 0), bars);
+});
+
+test("a trade widens rather than cutting a held note in half", () => {
+  const bars = [bar("1", 3, line("E4 1 one", "F4 1 two", "G4 1 three"), line("C4 3 one"))];
+  const next = swapParts(bars, top(1), 1);
+  assert.equal(say(next[0].parts[0]), "C4@0/3 one");
+  assert.equal(say(next[0].parts[1]), "E4@0/1 one, F4@1/1 two, G4@2/1 three");
+  assert.equal(next[0].uneven, false);
+  const offset = [bar("1", 3, line("E4 1", "F4 2"), line("C4 2", "D4 1"))];
+  assert.equal(say(swapParts(offset, top(0), 1)[0].parts[0]), "C4@0/2, D4@2/1");
+});
+
+test("trading a tied note lets the tie go", () => {
+  let bars = [bar("1", 3, line("E4 3"), line("C4 3")), bar("2", 3, line("E4 3"), line("C4 3"))];
+  bars = setTie(bars, top(0), true);
+  const next = swapParts(bars, top(0), 1);
+  assert.equal(next[0].parts.flat().some((note) => note.tieStart), false);
+  assert.equal(next[1].parts.flat().some((note) => note.tieStop), false);
+});
+
+test("chord names are tidied, understood, and shown with real signs", () => {
+  assert.equal(tidyChord(" bb7 "), "Bb7");
+  assert.equal(tidyChord("e♭m7♭5"), "Ebm7b5");
+  assert.equal(tidyChord("am7/g"), "Am7/G");
+  assert.equal(tidyChord("bbm7"), "Bbm7");
+  assert.equal(tidyChord("echo"), "echo");
+  assert.deepEqual(parseChord("Ab7b9"), { root: "Ab", kind: "7", suffix: "7b9", bass: undefined });
+  assert.deepEqual(parseChord("F#m7b5/E"), { root: "F#", kind: "m7b5", suffix: "m7b5", bass: "E" });
+  assert.equal(parseChord("C-7")!.kind, "m7");
+  assert.equal(parseChord("Gsus4")!.kind, "");
+  for (const text of ["Bridge", "N.C.", "echo", "Add"]) assert.equal(parseChord(text), null, text);
+  assert.equal(showChord("Bb7/Ab"), "B♭7/A♭");
+  assert.equal(showChord("Eb7b9"), "E♭7♭9");
+  assert.equal(tidyChord(showChord("Eb7b9/Bb")), "Eb7b9/Bb");
+  assert.equal(showChord("Bridge"), "Bridge");
+});
+
+test("a typed name takes over from its moment, and Lumina's own comes back when it's cleared", () => {
+  const parts = () => [line("G4 3"), line("E4 3"), line("C4 3"), line("C3 3")];
+  const bars = [bar("1", 3, ...parts()), bar("2", 3, ...parts())];
+  const read = (list: ChartBar[]) => readHarmony(chartOf(list)).harmonies;
+  assert.equal(read(bars).length, 1);
+  const typed = setChord(bars, 0, 1, "D7");
+  const [first, second] = read(typed);
+  assert.deepEqual([first.name, first.start, first.length, first.heard], ["C", 0, 1, undefined]);
+  assert.deepEqual([second.name, second.start, second.length, second.heard], ["D7", 1, 5, "C"]);
+  assert.deepEqual([second.numeral, second.clock], ["V7/V", 2]);
+  const both = read(setChord(typed, 1, 0, "Bridge"));
+  assert.deepEqual(both.map((each) => [each.name, each.length, each.heard]), [
+    ["C", 1, undefined],
+    ["D7", 2, "C"],
+    ["Bridge", 3, "C"],
+  ]);
+  assert.equal(setChord(typed, 0, 1, "D7"), typed);
+  assert.deepEqual(read(setChord(typed, 0, 1, "")).map((each) => each.name), ["C"]);
+});
+
+test("typed names and the credit line survive a download, and only typed ones come back", () => {
+  let bars = [
+    bar("1", 3, line("G4 3"), line("E4 3"), line("C4 3"), line("C3 3")),
+    bar("2", 3, line("G4 3"), line("F4 3"), line("B3 3"), line("G3 3")),
+  ];
+  for (const [at, name] of [[0, "C6"], [1, "F#m7b5/E"], [2, "N.C."]] as const) bars = setChord(bars, 0, at, name);
+  const chart = chartOf(bars);
+  const reading = readHarmony(chart);
+  const xml = writeChart(chart, "Tag", reading.harmonies, "Arr. Somebody & Co.");
+  assert.match(xml, /<kind>dominant<\/kind>/);
+  const back = readChart(xml);
+  assert.equal(back.composer, "Arr. Somebody & Co.");
+  assert.deepEqual(back.bars[0].chords, bars[0].chords);
+  assert.equal(back.bars[1].chords, undefined);
+  assert.deepEqual(readHarmony(back).harmonies.map((each) => each.name), reading.harmonies.map((each) => each.name));
+  // Somebody else's chord symbols are not taken for typed ones.
+  assert.equal(readChart(xml.replace(/ id="typed-chord-[^"]*"/g, "")).bars[0].chords, undefined);
 });

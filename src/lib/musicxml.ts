@@ -37,7 +37,11 @@ export type ChartBar = {
   partial?: boolean;
   /** A double bar, final bar or repeat closes this bar: a section ends here. */
   edge?: boolean;
+  /** Chord names typed over Lumina's own, each from a moment in the bar. */
+  chords?: TypedChord[];
 };
+
+export type TypedChord = { at: number; name: string };
 
 export type Chart = {
   title: string;
@@ -181,6 +185,9 @@ export async function readScoreFile(data: ArrayBuffer): Promise<string> {
 
 const STEPS: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const snap = (value: number) => Math.round(value * 96) / 96;
+/** How a typed chord name is told apart from one Lumina heard for itself. */
+export const TYPED_CHORD = "typed-chord-";
+
 const median = (values: number[]) =>
   values.length ? [...values].sort((a, b) => a - b)[values.length >> 1] : 0;
 
@@ -197,6 +204,7 @@ function readStaves(part: XmlNode) {
     numbers: [] as string[],
     /** The bar ends at a double bar, a final bar, or a repeat: a section edge. */
     sectionEnd: [] as boolean[],
+    chords: [] as TypedChord[][],
   };
   let divisions = 1;
   children(part, "measure").forEach((measure, barIndex) => {
@@ -211,6 +219,7 @@ function readStaves(part: XmlNode) {
     });
     let position = 0,
       last = 0;
+    info.chords[barIndex] = [];
     for (const entry of measure.children) {
       if (entry.tag === "attributes") {
         const perQuarter = Number(textOf(entry, "divisions"));
@@ -226,6 +235,24 @@ function readStaves(part: XmlNode) {
           const staff = Number(clef.attrs.number ?? 1) - 1;
           if (barIndex === 0)
             info.clefDrop[staff] = Number(textOf(clef, "clef-octave-change")) === -1;
+        }
+      } else if (entry.tag === "harmony") {
+        // Only names somebody typed in Lumina. It makes its own readings afresh, and chord
+        // symbols from other programs are as likely to be a scan's invention as the page's.
+        if (entry.attrs.id?.startsWith(TYPED_CHORD)) {
+          const note = (tag: string) => {
+            const alter = Number(textOf(child(entry, tag), `${tag}-alter`)) || 0;
+            return textOf(child(entry, tag), `${tag}-step`) + (alter < 0 ? "b" : "#").repeat(Math.abs(alter));
+          };
+          const ending = child(entry, "kind")?.attrs.text ?? "";
+          const bass = note("bass");
+          const name =
+            textOf(entry, "kind") === "none" ? ending : note("root") + ending + (bass ? `/${bass}` : "");
+          if (name)
+            info.chords[barIndex].push({
+              at: snap(position + (Number(textOf(entry, "offset")) || 0) / divisions),
+              name,
+            });
         }
       } else if (entry.tag === "backup")
         position -= Number(textOf(entry, "duration")) / divisions;
@@ -457,7 +484,13 @@ export function readChart(source: string, lowerTop?: boolean): Chart {
   const barLength = (info.beats * 4) / info.beatUnit;
   const count = info.numbers.length;
   // Rejoin bars the scanner cut in two at the end of a line.
-  const joined: { number: string; parts: ChartNote[][]; edge: boolean; afterEdge: boolean }[] = [];
+  const joined: {
+    number: string;
+    parts: ChartNote[][];
+    edge: boolean;
+    afterEdge: boolean;
+    chords: TypedChord[];
+  }[] = [];
   let rejoined = 0;
   const lengthOf = (index: number) =>
     Math.max(...parts.map((part) => filled(part[index] ?? [])));
@@ -477,6 +510,10 @@ export function readChart(source: string, lowerTop?: boolean): Chart {
         number: info.numbers[index],
         edge: info.sectionEnd[index + 1] === true,
         afterEdge: info.sectionEnd[index - 1] === true,
+        chords: [
+          ...info.chords[index],
+          ...info.chords[index + 1].map((chord) => ({ ...chord, at: snap(chord.at + here) })),
+        ],
         parts: parts.map((part) => [
           ...part[index],
           ...part[index + 1].map((note) => ({ ...note, at: snap(note.at + here) })),
@@ -489,6 +526,7 @@ export function readChart(source: string, lowerTop?: boolean): Chart {
         number: info.numbers[index],
         edge: sectionEdge,
         afterEdge: index > 0 && info.sectionEnd[index - 1] === true,
+        chords: info.chords[index],
         parts: parts.map((part) => part[index] ?? []),
       });
   }
@@ -523,6 +561,7 @@ export function readChart(source: string, lowerTop?: boolean): Chart {
       pickup,
       partial: partial || undefined,
       edge: bar.edge || undefined,
+      chords: bar.chords.length ? bar.chords : undefined,
       uneven: lengths.length < 4 || lengths.some((each) => each !== length),
     };
   });

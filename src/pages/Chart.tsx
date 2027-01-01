@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, FileMusic, Pencil, Play, RotateCcw, Square, Trash2, Upload } from "lucide-react";
+import { flushSync } from "react-dom";
+import { Download, FileMusic, Pencil, Play, Printer, RotateCcw, Square, Trash2, Upload } from "lucide-react";
 import AppNavigation from "@/components/AppNavigation";
+import BarbershopView from "@/components/BarbershopView";
 import ChartEditor from "@/components/ChartEditor";
+import ChartPrint, { type PrintChoices } from "@/components/ChartPrint";
 import ChartStaff from "@/components/ChartStaff";
 import { useStopOnNavigation } from "@/components/StudioChrome";
 import { useStudioSession } from "@/context/StudioSession";
-import { chordAt, shiftTop, showGaps, withBars, type Spot } from "@/lib/chartEdit";
+import { acrossTo, chordAt, shiftTop, showGaps, withBars, type Spot } from "@/lib/chartEdit";
 import { fileNameFor, writeChart } from "@/lib/chartExport";
 import { ChartPlayer, chartNotes } from "@/lib/chartPlayer";
 import { readHarmony } from "@/lib/harmony";
@@ -17,6 +20,8 @@ type Saved = {
   xml: string;
   title: string;
   lowerTop?: boolean;
+  /** Who wrote and arranged it, as it should read on paper. Until it's typed, the scan's guess. */
+  credit?: string;
   /** The bars as corrected by hand. The scan itself is always kept beside them. */
   edited?: ChartBar[];
 };
@@ -63,6 +68,11 @@ export default function ChartRoom() {
   const [past, setPast] = useState<Step[]>([]);
   const [future, setFuture] = useState<Step[]>([]);
   const [unkept, setUnkept] = useState(false);
+  /** A chord name that was clicked. Without one, the chord box follows the selected note. */
+  const [chordPick, setChordPick] = useState<{ bar: number; at: number; turn: number } | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const [onPaper, setOnPaper] = useState(false);
+  const [choices, setChoices] = useState<PrintChoices>({ chords: true, under: false });
 
   const xml = saved?.xml,
     lowerTop = saved?.lowerTop,
@@ -96,6 +106,14 @@ export default function ChartRoom() {
     }
   }, [saved]);
 
+  // The printed page is only built when it's wanted, and dropped when the chart moves on.
+  useEffect(() => setOnPaper(false), [saved]);
+  useEffect(() => {
+    const ready = () => flushSync(() => setOnPaper(true));
+    window.addEventListener("beforeprint", ready);
+    return () => window.removeEventListener("beforeprint", ready);
+  }, []);
+
   const halt = useCallback(() => {
     player.current?.stop();
     setPlaying(false);
@@ -127,6 +145,7 @@ export default function ChartRoom() {
     halt();
     setEditing(false);
     setSelected(null);
+    setPrinting(false);
     setPast([]);
     setFuture([]);
     setTime(null);
@@ -222,7 +241,18 @@ export default function ChartRoom() {
   };
   const select = (spot: Spot, wordRow?: number) => {
     setSelected(spot);
+    setChordPick(null);
     setTyping(wordRow === undefined ? null : { row: wordRow, turn: ++turns.current });
+  };
+  const beat = read ? 4 / read.chart.beatUnit : 1;
+  const chordSpot =
+    chordPick ?? (selected && { bar: selected.bar, at: Math.floor(selected.at / beat + 1e-6) * beat });
+  const selectChord = (bar: number, at: number) => {
+    if (!read) return;
+    const part = selected?.part ?? 1;
+    setSelected(acrossTo(read.chart.bars, { bar, part, at }, part));
+    setTyping(null);
+    setChordPick({ bar, at, turn: ++turns.current });
   };
   // Keep the whole line being edited clear of the tools at the bottom of the window.
   useEffect(() => {
@@ -238,7 +268,7 @@ export default function ChartRoom() {
     if (!read || !saved) return;
     const link = document.createElement("a");
     link.href = URL.createObjectURL(
-      new Blob([writeChart(read.chart, saved.title)], { type: "application/vnd.recordare.musicxml+xml" }),
+      new Blob([writeChart(read.chart, saved.title, read.reading.harmonies, saved.credit)], { type: "application/vnd.recordare.musicxml+xml" }),
     );
     link.download = fileNameFor(saved.title);
     document.body.appendChild(link);
@@ -359,6 +389,9 @@ export default function ChartRoom() {
                 <button onClick={download} title="Save as MusicXML, to keep, share, or open in a notation program">
                   <Download size={13} /> Download
                 </button>
+                <button aria-expanded={printing} onClick={() => setPrinting(!printing)}>
+                  <Printer size={13} /> Print
+                </button>
                 {edited && (
                   <button
                     onClick={() => {
@@ -385,6 +418,55 @@ export default function ChartRoom() {
               </div>
             </section>
 
+            {printing && (
+              <section className="chart-print-choices" aria-label="Print">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={choices.chords}
+                    onChange={(event) => setChoices({ ...choices, chords: event.target.checked })}
+                  />
+                  Chord names
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    disabled={!choices.chords}
+                    checked={choices.chords && choices.under}
+                    onChange={(event) => setChoices({ ...choices, under: event.target.checked })}
+                  />
+                  {naming === "clock" ? "Clock hours under them" : "Numerals under them"}
+                </label>
+                <label className="chart-credit">
+                  Credit line
+                  <input
+                    value={saved!.credit ?? chart.composer}
+                    maxLength={120}
+                    placeholder="Words, music, arrangement"
+                    onChange={(event) => setSaved({ ...saved!, credit: event.target.value })}
+                  />
+                </label>
+                <button
+                  onClick={() => {
+                    halt();
+                    flushSync(() => setOnPaper(true));
+                    window.print();
+                  }}
+                >
+                  <Printer size={13} /> Print or save as PDF
+                </button>
+              </section>
+            )}
+            {onPaper && (
+              <ChartPrint
+                chart={chart}
+                reading={reading}
+                naming={naming}
+                title={saved!.title}
+                credit={saved!.credit ?? chart.composer}
+                choices={choices}
+              />
+            )}
             {unkept && (
               <p className="chart-warning" role="alert">
                 This browser couldn't save the chart, so it lasts only until you leave the page.
@@ -486,7 +568,7 @@ export default function ChartRoom() {
             </section>
             <p className="chart-hint">
               {editing
-                ? "Click a note, a rest or a word. Arrow keys move and change pitch, letters A to G name a note, and Delete makes a rest. Your corrections are saved in this browser."
+                ? "Click a note, a rest, a word or a chord name. Arrow keys move and change pitch, letters A to G name a note, and Delete makes a rest. Your corrections are saved in this browser."
                 : naming === "clock"
                 ? `The barbershop clock: ${formatNote(reading.tonic)} is home at 12. Each hour is one more step around the circle of fifths, and the music walks back toward 12.`
                 : "Choose a measure or click the score to set your starting point, then press Play. Under each chord is its place in the key."}
@@ -501,10 +583,15 @@ export default function ChartRoom() {
               editing={editing}
               selected={selected}
               onSelect={select}
+              chordSpot={chordSpot}
+              onChord={selectChord}
             />
             {editing && (
               <ChartEditor
                 chart={chart}
+                reading={reading}
+                chordSpot={chordSpot}
+                chordTurn={chordPick?.turn ?? 0}
                 selected={selected}
                 typing={typing}
                 onSelect={select}
@@ -529,18 +616,19 @@ export default function ChartRoom() {
                         <Play size={11} fill="currentColor" /> Bars {barOf(bracket.start)} to{" "}
                         {barOf(bracket.end - 0.01)}
                       </button>
-                      <span>{bracket.label}</span>
+                      <span>{bracket.story ?? bracket.label}</span>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p>This chart stays close to home. Lumina found no long leans on another chord.</p>
+                <p>This chart stays close to home. Lumina found no long leans, circles or jumps across the clock.</p>
               )}
               <p>
                 This is Lumina's reading, made beat by beat from the four parts. Passing notes and
                 scanning mistakes can fool it, so trust your ear where the two disagree.
               </p>
             </section>
+            <BarbershopView reading={reading} barOf={barOf} onPlay={start} />
           </>
         )}
       </main>
