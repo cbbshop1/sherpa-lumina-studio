@@ -26,6 +26,7 @@ type Props = {
   onSeek: (time: number) => void;
   /** Editing: a click picks the nearest note, rest or word instead of setting the playback spot. */
   editing?: boolean;
+  zoom?: number;
   selected?: Spot | null;
   /** `wordRow` says which row of words was clicked, when it was a word. */
   onSelect?: (spot: Spot, wordRow?: number) => void;
@@ -101,6 +102,7 @@ export default function ChartStaff({
   time,
   onSeek,
   editing = false,
+  zoom = 1,
   selected = null,
   onSelect,
   chordSpot = null,
@@ -434,8 +436,8 @@ export default function ChartStaff({
 
         const pick = (event: React.MouseEvent<SVGRectElement>) => {
           const box = event.currentTarget.ownerSVGElement!.getBoundingClientRect();
-          const x = event.clientX - box.left,
-            y = event.clientY - box.top;
+          const x = (event.clientX - box.left) * width / box.width,
+            y = (event.clientY - box.top) * height / box.height;
           const word = targets.find(
             (target) => target.word && Math.abs(target.x - x) <= target.word && Math.abs(target.y - y) <= 9,
           );
@@ -451,8 +453,8 @@ export default function ChartStaff({
         return (
           <svg
             key={system.first}
-            width={width}
-            height={height}
+            width={width * zoom}
+            height={height * zoom}
             viewBox={`0 0 ${width} ${height}`}
             role="img"
             aria-label={`Bars ${chart.bars[system.first].number} to ${chart.bars[system.last].number}`}

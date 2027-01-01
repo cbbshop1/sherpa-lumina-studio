@@ -1,6 +1,8 @@
+import SaveChart from "@/components/SaveChart";
+import ScoreReference from "@/components/ScoreReference";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Download, FileMusic, Pencil, Play, Printer, RotateCcw, Square, Trash2, Upload } from "lucide-react";
+import { FileMusic, Pencil, Play, Printer, RotateCcw, Square, Trash2, Upload } from "lucide-react";
 import AppNavigation from "@/components/AppNavigation";
 import BarbershopView from "@/components/BarbershopView";
 import ChartEditor from "@/components/ChartEditor";
@@ -10,7 +12,7 @@ import { useStopOnNavigation } from "@/components/StudioChrome";
 import { useStudioSession } from "@/context/StudioSession";
 import { acrossTo, chordAt, shiftTop, showGaps, withBars, type Spot } from "@/lib/chartEdit";
 import { editMeasures, identifyBars, type MeasureAction } from "@/lib/chartStructure";
-import { fileNameFor, writeChart } from "@/lib/chartExport";
+import { writeChart } from "@/lib/chartExport";
 import { ChartPlayer, chartNotes } from "@/lib/chartPlayer";
 import { readHarmony } from "@/lib/harmony";
 import { readChart, readScoreFile, type ChartBar } from "@/lib/musicxml";
@@ -54,6 +56,7 @@ export default function ChartRoom() {
   const [saved, setSaved] = useState<Saved | null>(load);
   const [error, setError] = useState("");
   const [naming, setNaming] = useState<"numerals" | "clock">("numerals");
+  const [scoreZoom, setScoreZoom] = useState(1);
   const [bpm, setBpm] = useState(96);
   const [measureNumber, setMeasureNumber] = useState("1");
   const [heard, setHeard] = useState([true, true, true, true]);
@@ -179,7 +182,7 @@ export default function ChartRoom() {
       });
     } catch {
       setError(
-        "Lumina couldn't read that file. It needs a MusicXML score, which ends in .mxl, .musicxml or .xml. A PDF has to be converted first.",
+        "Lumina couldn't read that file. It needs a MusicXML score, which ends in .mxl, .musicxml or .xml. Open MusicXML first, then choose Open reference PDF above the staff.",
       );
     }
   };
@@ -287,22 +290,10 @@ export default function ChartRoom() {
     const tools = document.querySelector<HTMLElement>(".chart-editor");
     if (!line) return;
     const floor = window.innerHeight - (tools?.offsetHeight ?? 0);
-    if (line.top < 0) window.scrollBy({ top: line.top - 8 });
-    else if (line.bottom > floor) window.scrollBy({ top: Math.min(line.bottom - floor, line.top - 8) });
-  }, [editing, selected]);
-  const download = () => {
-    if (!read || !saved) return;
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(
-      new Blob([writeChart(read.chart, saved.title, read.reading.harmonies, saved.credit)], { type: "application/vnd.recordare.musicxml+xml" }),
-    );
-    link.download = fileNameFor(saved.title);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-  };
-
+    const ceiling = document.querySelector<HTMLElement>(".reference-dock")?.offsetHeight ?? 0;
+    if (line.top < ceiling) window.scrollBy({ top: line.top - ceiling - 8 });
+    else if (line.bottom > floor) window.scrollBy({ top: Math.min(line.bottom - floor, line.top - ceiling - 8) });
+  }, [editing, selected, scoreZoom]);
   const chart = read?.chart,
     reading = read?.reading;
   const barOf = (when: number) => {
@@ -413,9 +404,7 @@ export default function ChartRoom() {
                 >
                   <Pencil size={13} /> {editing ? "Done editing" : "Edit"}
                 </button>
-                <button onClick={download} title="Save as MusicXML, to keep, share, or open in a notation program">
-                  <Download size={13} /> Download
-                </button>
+                <SaveChart title={saved!.title} serialize={() => writeChart(chart, saved!.title, reading.harmonies, saved!.credit)} />
                 <button aria-expanded={printing} onClick={() => setPrinting(!printing)}>
                   <Printer size={13} /> Print
                 </button>
@@ -603,7 +592,22 @@ export default function ChartRoom() {
                 : "Choose a measure or click the score to set your starting point, then press Play. Under each chord is its place in the key."}
             </p>
 
+            <label className="ref-score-scale">Score size
+              <select value={scoreZoom} onChange={e => setScoreZoom(Number(e.target.value))}>
+                {[1, 1.25, 1.5, 2].map(z => <option key={z} value={z}>{100 * z}%</option>)}
+              </select>
+            </label>
+            <ScoreReference key={xml} xml={xml!} bars={chart.bars}
+              active={playing && time !== null
+                ? Math.max(0, reading.barStarts.findIndex(t => t > time) - 1)
+                : selected?.bar ?? null}
+              jump={index => {
+                halt();
+                locate({ bar: index, part: selected?.part ?? 1, at: 0 }, reading.barStarts[index], chart.bars[index].number);
+                setEditing(true);
+              }} />
             <ChartStaff
+              zoom={scoreZoom}
               chart={drawn ?? chart}
               reading={reading}
               naming={naming}
