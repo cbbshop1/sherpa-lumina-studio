@@ -63,6 +63,7 @@ export default function ChartRoom() {
   const picker = useRef<HTMLInputElement>(null);
   const player = useRef<ChartPlayer | null>(null);
 
+  const [resume, setResume] = useState<Spot | null>(null);
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<Spot | null>(null);
   const [typing, setTyping] = useState<{ row: number; turn: number } | null>(null);
@@ -146,6 +147,7 @@ export default function ChartRoom() {
   const putAway = () => {
     halt();
     setEditing(false);
+    setResume(null);
     setSelected(null);
     setPrinting(false);
     setTyping(null);
@@ -239,6 +241,7 @@ export default function ChartRoom() {
   };
   const locate = (spot: Spot | null, when: number | null, label: string) => {
     setSelected(spot);
+    setResume(null);
     setTyping(null);
     setChordPick(null);
     setMeasureNumber(label);
@@ -248,20 +251,10 @@ export default function ChartRoom() {
   };
   const restructure = (action: MeasureAction, count: number) => {
     if (!read || !selected) return;
-    try {
-      const { bars, focus } = editMeasures(read.chart, selected.bar, action, count);
-      if (action === "delete") {
-        const first = read.chart.bars[selected.bar].number;
-        const last = read.chart.bars[selected.bar + count - 1].number;
-        const range = count === 1 ? `measure ${first}` : `measures ${first}–${last}`;
-        if (!window.confirm(`Delete ${range} from all four parts? You can undo this.`)) return;
-      }
-      record({ edited: bars, lowerTop });
-      const start = bars.slice(0, focus).reduce((sum, bar) => sum + bar.length, 0);
-      locate({ bar: focus, part: selected.part, at: 0 }, start, bars[focus].number);
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Could not change the measures.");
-    }
+    const { bars, focus } = editMeasures(read.chart, selected.bar, action, count);
+    record({ edited: bars, lowerTop });
+    const start = bars.slice(0, focus).reduce((sum, bar) => sum + bar.length, 0);
+    locate({ bar: focus, part: selected.part, at: 0 }, start, bars[focus].number);
   };
   const travel = (from: Snapshot[], setFrom: typeof setPast, setTo: typeof setPast) => () => {
     const target = from[from.length - 1];
@@ -413,7 +406,8 @@ export default function ChartRoom() {
                   aria-pressed={editing}
                   onClick={() => {
                     halt();
-                    setSelected(null);
+                    setSelected(editing ? null : resume);
+                    setResume(null);
                     setEditing(!editing);
                   }}
                 >
@@ -621,6 +615,16 @@ export default function ChartRoom() {
               chordSpot={chordSpot}
               onChord={selectChord}
             />
+            {!editing && resume && (
+              <div className="chart-editor">
+                <button onClick={() => {
+                  halt();
+                  select(resume);
+                  setResume(null);
+                  setEditing(true);
+                }}>Resume editing at measure {chart.bars[resume.bar].number}</button>
+              </div>
+            )}
             {editing && (
               <ChartEditor
                 chart={chart}
@@ -636,6 +640,7 @@ export default function ChartRoom() {
                 onUndo={past.length ? travel(past, setPast, setFuture) : undefined}
                 onRedo={future.length ? travel(future, setFuture, setPast) : undefined}
                 onDone={() => {
+                  setResume(selected);
                   setSelected(null);
                   setEditing(false);
                 }}

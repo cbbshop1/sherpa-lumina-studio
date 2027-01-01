@@ -135,11 +135,36 @@ export default function ChartEditor({
 }: Props) {
   const [measures, setMeasures] = useState(false);
   const [quantity, setQuantity] = useState("1");
+  const [confirming, setConfirming] = useState(false);
+  const [feedback, setFeedback] = useState("");
   const count = Number(quantity);
   const valid = Number.isInteger(count) && count > 0 && count <= 100;
   const bars = chart.bars;
   const note = selected ? noteAt(bars, selected) : undefined;
   const bar = selected ? bars[selected.bar] : undefined;
+  const remaining = selected ? bars.length - selected.bar : 0;
+  const deleteIssue = !valid ? "Enter a whole number from 1 to 100." :
+    count > remaining ? `Only ${remaining} ${remaining === 1 ? "measure remains" : "measures remain"} from here.` :
+    count === bars.length ? "Keep at least one measure." : "";
+  const range = selected && bar && !deleteIssue
+    ? count === 1 ? `measure ${bar.number}` : `measures ${bar.number}–${bars[selected.bar + count - 1].number}`
+    : "";
+  // A confirmation belongs only to the exact selection and score that opened it.
+  useEffect(() => {
+    setConfirming(false);
+  }, [selected, bars, quantity, measures]);
+  const applyMeasures = (action: MeasureAction) => {
+    if (!bar || !valid || (action === "delete" && (!confirming || deleteIssue))) return;
+    try {
+      onMeasures(action, count);
+      setFeedback(action === "delete" ? `Deleted ${range}. Undo to restore.` :
+        `Inserted ${count} ${count === 1 ? "measure" : "measures"} ${action} measure ${bar.number}. Undo to remove.`);
+      setQuantity("1");
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "Could not change the measures.");
+    }
+    setConfirming(false);
+  };
   const sung = !!note && note.midi !== null;
   const shape = note ? writtenAs(note.length) : [];
   const single = shape.length === 1 ? shape[0] : null;
@@ -261,16 +286,17 @@ export default function ChartEditor({
         </strong>
         <span className="chart-editor-end">
           <button disabled={!bar} aria-pressed={measures} onClick={() => {
+            setFeedback("");
             setMeasures(!measures);
             setQuantity("1");
           }}>{measures ? "Edit notes" : "Measures"}</button>
           {chart.repairs.unevenBars > 0 && (
             <button onClick={act.review}>Next bar with a ?</button>
           )}
-          <button onClick={onUndo} disabled={!onUndo} aria-label="Undo" title="Undo">
+          <button onClick={() => { setFeedback(""); onUndo?.(); }} disabled={!onUndo} aria-label="Undo" title="Undo">
             <Undo2 size={15} />
           </button>
-          <button onClick={onRedo} disabled={!onRedo} aria-label="Redo" title="Redo">
+          <button onClick={() => { setFeedback(""); onRedo?.(); }} disabled={!onRedo} aria-label="Redo" title="Redo">
             <Redo2 size={15} />
           </button>
           <button className="chart-editor-done" onClick={onDone}>
@@ -279,22 +305,33 @@ export default function ChartEditor({
         </span>
       </div>
       {selected && bar && measures && (
-        <div>
-          <div role="group" className="chart-measure-tools" aria-label="Edit measures">
-            <label className="chart-editor-label">
-              Count <input aria-label="Number of measures" type="number" min={1} max={100} step={1}
-                value={quantity} onChange={(event) => setQuantity(event.target.value)} />
-            </label>
-            <button disabled={!valid || bar.pickup} onClick={() => onMeasures("before", count)}>Insert before</button>
-            <button disabled={!valid} onClick={() => onMeasures("after", count)}>Insert after</button>
-            <button disabled={!valid || count >= bars.length || selected.bar + count > bars.length}
-              onClick={() => onMeasures("delete", count)}>Delete from here</button>
+        confirming && range ? (
+          <div role="group" aria-label="Confirm deletion">
+            <p role="alert">Delete {range} from all four parts? You can undo this.</p>
+            <div className="chart-measure-tools">
+              <button onClick={() => setConfirming(false)}>Cancel</button>
+              <button onClick={() => applyMeasures("delete")}>Delete {range}</button>
+            </div>
           </div>
-        </div>
-      )}
-      {selected && bar && measures && (
-        <small>{!valid ? "Enter a whole number from 1 to 100." :
-          `Measure ${bar.number} · All four parts. Inserts add rests. Measures are renumbered and ties across the edit are cut.`}</small>
+        ) : (
+          <>
+            <div className="chart-measure-tools" role="group" aria-label="Edit measures">
+              <label className="chart-editor-label">
+                # of measures <input aria-label="Number of measures" type="number" inputMode="numeric"
+                  min={1} max={100} step={1} value={quantity}
+                  onChange={(event) => { setFeedback(""); setQuantity(event.target.value); }} />
+              </label>
+              <button disabled={!valid || bar.pickup} onClick={() => applyMeasures("before")}>Insert before</button>
+              <button disabled={!valid} onClick={() => applyMeasures("after")}>Insert after</button>
+              <button disabled={!!deleteIssue} onClick={() => {
+                setFeedback("");
+                setConfirming(true);
+              }}>Delete from here</button>
+            </div>
+            <small role="status">{deleteIssue || feedback ||
+              `Delete from here removes ${range} from all four parts. Edits renumber measures and cut ties across the edit.`}</small>
+          </>
+        )
       )}
       {selected && note && bar && !measures && (
         <>
